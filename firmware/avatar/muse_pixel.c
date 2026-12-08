@@ -27,6 +27,13 @@
  * Personality in motion: she leans, squashes and stretches, wobbles,
  * hops, wiggles her bow, and taps or lifts her feet -- her whole body
  * does the talking where the default avatar used arms or paws.
+ *
+ * Looks: alma_set_look(outfit, mood) dresses her and sets her mood.
+ * Outfits (0 none, 1 rain, 2 sun, 3 cold, 4 snow, 5 wind, 6 night) show
+ * in every mode. Moods (0 normal, 1 hungry, 2 sleepy, 3 sad, 4 sick,
+ * 5 excited) change her face only while she is IDLE; other modes and
+ * the happy petting reaction keep their usual face. With no call to
+ * alma_set_look she is exactly her normal self, outfit 0, mood 0.
  */
 
 #include "muse_pixel.h"
@@ -78,8 +85,39 @@ enum {
     C_WHITE,
     C_BOW,       /* pink bow */
     C_BOWD,      /* bow shade */
-    C_COUNT,
+    C_YEL,       /* yellow: raincoat, umbrella, straw hat */
+    C_COUNT,     /* 32 entries: the palette limit */
 };
+
+enum {
+    ALMA_OUTFIT_NONE = 0,
+    ALMA_OUTFIT_RAIN = 1,
+    ALMA_OUTFIT_SUN = 2,
+    ALMA_OUTFIT_COLD = 3,
+    ALMA_OUTFIT_SNOW = 4,
+    ALMA_OUTFIT_WIND = 5,
+    ALMA_OUTFIT_NIGHT = 6,
+};
+
+enum {
+    ALMA_MOOD_NORMAL = 0,
+    ALMA_MOOD_HUNGRY = 1,
+    ALMA_MOOD_SLEEPY = 2,
+    ALMA_MOOD_SAD = 3,
+    ALMA_MOOD_SICK = 4,
+    ALMA_MOOD_EXCITED = 5,
+};
+
+/* alma_set_look() just stores two ints; render reads them each frame. */
+static volatile int s_alma_outfit;
+static volatile int s_alma_mood;
+static bool s_sick_tint;
+
+void alma_set_look(int outfit, int mood)
+{
+    s_alma_outfit = (outfit >= ALMA_OUTFIT_NONE && outfit <= ALMA_OUTFIT_NIGHT) ? outfit : ALMA_OUTFIT_NONE;
+    s_alma_mood = (mood >= ALMA_MOOD_NORMAL && mood <= ALMA_MOOD_EXCITED) ? mood : ALMA_MOOD_NORMAL;
+}
 
 typedef struct {
     float r, g, b;
@@ -128,6 +166,7 @@ static const uint32_t FIXED[C_COUNT] = {
     [C_WHITE] = 0xffffff,
     [C_BOW] = 0xff7fb0,
     [C_BOWD] = 0xe85a8a,
+    [C_YEL] = 0xffd23f,
 };
 
 static rgb_t s_scheme[5];      /* live, blended: f0..f3, acc */
@@ -595,7 +634,8 @@ static inline int32_t body_field(const row_t *r, int32_t dx, int32_t *ux)
     return pow_q(r->lut, abs(u)) + r->v_pow;
 }
 
-/* Water-drop tone from a surface normal, with a soft shimmer for texture. */
+/* Water-drop tone from a surface normal, with a soft shimmer for texture.
+ * Sick Alma is one step paler all over (s_sick_tint, set per frame). */
 static uint8_t drop_shade(int32_t nx, int32_t ny, int x, int y, int ox, int oy)
 {
     int32_t r2 = (nx * nx + ny * ny) >> Q;
@@ -607,6 +647,9 @@ static uint8_t drop_shade(int32_t nx, int32_t ny, int x, int y, int ox, int oy)
     int32_t lv = l + (((b - ONE / 2) * QF(0.2f)) >> Q) + ((shimmer * QF(0.12f)) >> Q);
     if (r2 > QF(0.86f) && ((nx * QF(0.6f) + ny * QF(0.8f)) >> Q) > QF(0.72f) && b < QF(0.4f)) {
         return C_RIM;
+    }
+    if (s_sick_tint) {
+        return lv > QF(0.62f) ? C_BH : lv > QF(0.28f) ? C_BL : C_BM;
     }
     return lv > QF(0.95f) ? C_BH : lv > QF(0.62f) ? C_BL : lv > QF(0.28f) ? C_BM : C_BD;
 }
@@ -782,6 +825,7 @@ typedef enum {
     EYES_WIDE,
     EYES_HAPPY,
     EYES_X,
+    EYES_STAR,
 } eye_style_t;
 
 /* Long eyelashes flicking outward from the outer top corner of an eye.
@@ -808,6 +852,15 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
         stamp(XS, 4, iround(ex) - 2, iround(ey) - 1, C_IRIS, C_IRIS);
         return;
     }
+    if (style == EYES_STAR) {
+        static const char *const STAR[] = { ".##.", "#o##", "####", ".##." };
+        stamp(STAR, 4, cx - 2, cy - 2, C_IRIS, C_SHINE);
+        px(cx - 2, cy - 2, C_WHITE);
+        px(cx + 2, cy - 2, C_WHITE);
+        px(cx, cy - 2, C_SHINE);
+        draw_lashes(cx, cy, side);
+        return;
+    }
     if (openness < 0.3f) {
         static const char *const SHUT[] = { "#..#", ".##." };
         stamp(SHUT, 2, iround(ex) - 2, iround(ey) + 1, C_IRIS, C_IRIS);
@@ -827,11 +880,12 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
 }
 
 /* Alma's tiny pink bow, sitting on the teardrop point. The point itself
- * is left one pixel clear above the bow. wiggle moves it side to side. */
-static void draw_bow(float cx, float top, float wiggle)
+ * is left one pixel clear above the bow. wiggle moves it side to side,
+ * droop lowers it a little (sad mood). */
+static void draw_bow(float cx, float top, float wiggle, int droop)
 {
     static const char *const BOW[] = { "##.o.##", ".#####.", "##.o.##" };
-    stamp(BOW, 3, iround(cx + wiggle) - 3, iround(top) + 1, C_BOW, C_BOWD);
+    stamp(BOW, 3, iround(cx + wiggle) - 3, iround(top) + 1 + droop, C_BOW, C_BOWD);
 }
 
 static void draw_blush(int x, int y, float strength)
@@ -857,6 +911,7 @@ typedef enum {
     MOUTH_TALK,
     MOUTH_GRIN,
     MOUTH_FLAT,
+    MOUTH_SAD,
 } mouth_t;
 
 static void draw_mouth(int x, int y, mouth_t m, float open)
@@ -897,6 +952,11 @@ static void draw_mouth(int x, int y, mouth_t m, float open)
     case MOUTH_FLAT: {
         static const char *const S[] = { "##" };
         stamp(S, 1, x - 1, y + 1, C_MOUTH, C_MOUTH);
+        break;
+    }
+    case MOUTH_SAD: {
+        static const char *const S[] = { ".##.", "#..#" };
+        stamp(S, 2, x - 2, y, C_MOUTH, C_MOUTH);
         break;
     }
     }
@@ -1027,6 +1087,227 @@ static void draw_alert(int x, int y)
 }
 
 /* ---------------------------------------------------------------------------
+ * Alma looks: outfits and mood props, via alma_set_look()
+ * ------------------------------------------------------------------------- */
+
+/* Rain: yellow hood framing the face, yellow cape at the sides, and a
+ * little umbrella above her, offset right so the point and bow stay
+ * visible below its left edge. The umbrella handle leans by her side. */
+static void draw_rain(const avatar_t *j, float eye_y)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    int ey = iround(eye_y);
+    for (int x = cx - 9; x <= cx + 9; x++) {
+        px(x, ey - 7, C_YEL);
+    }
+    for (int y = ey - 6; y <= ey + 2; y++) {
+        px(cx - 10, y, C_YEL);
+        px(cx + 10, y, C_YEL);
+    }
+    for (int y = iround(j->fy) + 6; y <= iround(j->cy + j->b) - 4; y++) {
+        px(cx - 12, y, C_YEL);
+        px(cx + 12, y, C_YEL);
+    }
+    static const char *const UMB[] = { ".#########.", "###########", "#.#.#.#.#.#" };
+    stamp(UMB, 3, cx - 3, top - 10, C_YEL, C_YEL);
+    for (int y = top - 7; y <= top + 6; y++) {
+        px(cx + 11, y, C_OUT);
+    }
+    px(cx + 10, top + 7, C_OUT);
+}
+
+/* Sun: straw hat tilted to the right of the bow, then sunglasses. */
+static void draw_sun(const avatar_t *j, float eye_y, float eye_dx)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    static const char *const HAT[] = { "..####..", ".######.", "########" };
+    stamp(HAT, 3, cx, top - 1, C_YEL, C_YEL);
+    int ey = iround(eye_y);
+    int x0 = iround(j->fx - eye_dx) - 3, x1 = iround(j->fx + eye_dx) + 3;
+    for (int x = x0; x <= x1; x++) {
+        for (int y = ey - 2; y <= ey + 1; y++) {
+            px(x, y, C_IRIS);
+        }
+    }
+    px(x0 + 1, ey - 1, C_SHINE);
+    px(x1 - 1, ey - 1, C_SHINE);
+}
+
+/* Cold: red coat recolouring the lower body, plus a red scarf at the
+ * neck with a tail hanging down on her right. */
+static void draw_cold(const avatar_t *j, float eye_y)
+{
+    int cx = iround(j->cx);
+    int base = iround(j->cy + j->b);
+    int y0 = iround(j->fy) + 7;
+    for (int y = y0; y <= base - 3; y++) {
+        for (int x = cx - 12; x <= cx + 12; x++) {
+            if (s_mask[y * W + x] == M_BODY && bayer(x, y) < 0.85f) {
+                px(x, y, C_HEART);
+            }
+        }
+    }
+    int sy = iround(eye_y) + 5;
+    for (int x = cx - 11; x <= cx + 11; x++) {
+        px(x, sy, C_HEART);
+        px(x, sy + 1, C_HEART);
+    }
+    for (int y = sy + 2; y <= sy + 6; y++) {
+        px(cx + 9, y, C_HEART);
+        px(cx + 10, y, C_HEART);
+    }
+}
+
+/* Snow: red/white knitted hat tilted left, bow poking out beside it. */
+static void draw_snow_hat(const avatar_t *j)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    for (int x = cx - 12; x <= cx - 2; x++) {
+        for (int y = top - 3; y <= top + 1; y++) {
+            px(x, y, C_HEART);
+        }
+        px(x, top - 1, C_WHITE);
+    }
+    px(cx - 12, top - 5, C_WHITE);
+    px(cx - 11, top - 5, C_WHITE);
+    px(cx - 12, top - 4, C_WHITE);
+    px(cx - 11, top - 4, C_WHITE);
+}
+
+/* Night: blue nightcap tilted left, pom-pom at its tip, bow beside it. */
+static void draw_nightcap(const avatar_t *j)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    for (int x = cx - 12; x <= cx - 2; x++) {
+        for (int y = top - 4; y <= top + 1; y++) {
+            px(x, y, C_BD);
+        }
+        px(x, top - 2, C_BM);
+    }
+    px(cx - 12, top - 6, C_WHITE);
+    px(cx - 11, top - 6, C_WHITE);
+    px(cx - 12, top - 5, C_WHITE);
+    px(cx - 11, top - 5, C_WHITE);
+}
+
+/* Wind: a pink wisp streaming from the bow, plus swirl lines at the sides. */
+static void draw_wind(const avatar_t *j, float t)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    int w = iround(sinf(t * 6.0f) * 2.0f);
+    for (int x = cx + 4; x <= cx + 9; x++) {
+        px(x, top + 2 + w / 2, C_BOWD);
+    }
+    int fy = iround(j->fy);
+    int sway = iround(sinf(t * 4.0f) * 1.0f);
+    px(cx - 19, fy - 2 + sway, C_G1);
+    px(cx - 20, fy + sway, C_G1);
+    px(cx - 19, fy + 2 + sway, C_G1);
+    px(cx + 19, fy + 1 - sway, C_G1);
+    px(cx + 20, fy + 3 - sway, C_G1);
+}
+
+/* Hungry: a small bowl beside her feet. */
+static void draw_bowl(const avatar_t *j)
+{
+    int cx = iround(j->cx);
+    int y0 = iround(j->cy + j->b) - 2;
+    for (int x = cx + 8; x <= cx + 13; x++) {
+        px(x, y0, C_OUT);
+        px(x, y0 + 1, C_BM);
+    }
+    for (int x = cx + 9; x <= cx + 12; x++) {
+        px(x, y0 + 2, C_BD);
+    }
+}
+
+/* Sad: a tear sliding down from her right eye. */
+static void draw_tear(const avatar_t *j, float eye_y, float t)
+{
+    int tx = iround(j->fx + j->fa * 0.48f);
+    int ty = iround(eye_y) + 4 + (int)(fracf(t * 0.5f) * 3.0f);
+    px(tx, ty, C_SHINE);
+    px(tx, ty + 1, C_G1);
+}
+
+/* Sick: a small thermometer beside her head. */
+static void draw_thermometer(const avatar_t *j)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    for (int y = top + 2; y <= top + 6; y++) {
+        px(cx + 18, y, C_WHITE);
+    }
+    px(cx + 18, top + 7, C_HEART);
+    px(cx + 17, top + 7, C_HEART);
+}
+
+/* Night: tiny floating z's rising beside her. */
+static void draw_zs(const avatar_t *j, float t)
+{
+    static const char *const Z[] = { ".##", ".#.", "##." };
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    for (int i = 0; i < 2; i++) {
+        float ph = fracf(t * 0.3f + i * 0.5f);
+        stamp(Z, 3, cx + 12 + i * 3, iround(top - 4 - ph * 8.0f), C_WHITE, C_WHITE);
+    }
+}
+
+/* Outfits show in every mode; mood props only in IDLE (eff_mood is 0
+ * outside IDLE). Sunglasses, hats and the hood are drawn over the body;
+ * the coat recolour only touches body pixels. */
+static void draw_alma_look(const avatar_t *j, float eye_y, float eye_dx, float t, int outfit, int eff_mood, bool idle)
+{
+    switch (outfit) {
+    case ALMA_OUTFIT_RAIN:
+        draw_rain(j, eye_y);
+        break;
+    case ALMA_OUTFIT_SUN:
+        draw_sun(j, eye_y, eye_dx);
+        break;
+    case ALMA_OUTFIT_COLD:
+        draw_cold(j, eye_y);
+        break;
+    case ALMA_OUTFIT_SNOW:
+        draw_snow_hat(j);
+        break;
+    case ALMA_OUTFIT_WIND:
+        draw_wind(j, t);
+        break;
+    case ALMA_OUTFIT_NIGHT:
+        draw_nightcap(j);
+        if (idle) {
+            draw_zs(j, t);
+        }
+        break;
+    default:
+        break;
+    }
+    if (!idle) {
+        return;
+    }
+    switch (eff_mood) {
+    case ALMA_MOOD_HUNGRY:
+        draw_bowl(j);
+        break;
+    case ALMA_MOOD_SAD:
+        draw_tear(j, eye_y, t);
+        break;
+    case ALMA_MOOD_SICK:
+        draw_thermometer(j);
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---------------------------------------------------------------------------
  * Frame
  * ------------------------------------------------------------------------- */
 
@@ -1098,6 +1379,15 @@ void muse_pixel_render(const muse_pose_t *p)
     bool working = mode == MUSE_MODE_THINKING && p->working > 0.5f;
     muse_speaking_update(&speech, mode == MUSE_MODE_SPEAKING, dt, p->mode_t, level);
 
+    /* Alma's look: outfit in every mode, mood face only in IDLE and
+     * only when the happy petting reaction is not running. */
+    int outfit = s_alma_outfit;
+    int mood = s_alma_mood;
+    bool idle = mode == MUSE_MODE_IDLE;
+    int eff_mood = (idle && happy <= 0.2f) ? mood : ALMA_MOOD_NORMAL;
+    bool night_idle = idle && outfit == ALMA_OUTFIT_NIGHT && happy <= 0.2f;
+    s_sick_tint = eff_mood == ALMA_MOOD_SICK;
+
     update_palette(working ? &WORKING_SCHEME : &SCHEMES[mode], dt);
     float blink = eyes_update(p, dt);
 
@@ -1105,7 +1395,7 @@ void muse_pixel_render(const muse_pose_t *p)
 
     /* ---- body motion: Alma has no arms, so lean, squash, hops, bow
      * wiggle and foot taps carry every gesture. ---- */
-    float bob = 0, breathe_rate = 2.0f, lean = 0, hop = 0, bow_wiggle = 0;   /* ALMA-FIX: bob was uninitialised in MUSE_MODE_OFF */
+    float bob = 0, breathe_rate = 2.0f, lean = 0, hop = 0, bow_wiggle = 0;
     float foot_lift[2] = { 0, 0 };
     switch (mode) {
     case MUSE_MODE_LISTENING:
@@ -1147,9 +1437,19 @@ void muse_pixel_render(const muse_pose_t *p)
         bow_wiggle = sinf(t * 1.8f + 0.6f) * 0.3f;
         break;
     }
-    if (happy > 0) {
+    if (outfit == ALMA_OUTFIT_WIND) {
+        lean += 1.5f;
+        bow_wiggle += sinf(t * 6.0f) * 1.0f;
+    }
+    if (eff_mood == ALMA_MOOD_EXCITED) {
+        hop = fabsf(sinf(t * 12.0f)) * 3.5f;
+        bow_wiggle += sinf(t * 14.0f) * 0.8f;
+    } else if (happy > 0) {
         hop = fabsf(sinf(t * 9.0f)) * 3.0f * happy;
         bow_wiggle += sinf(t * 14.0f) * 1.2f * happy;
+    }
+    if (eff_mood == ALMA_MOOD_SICK) {
+        lean += sinf(t * 5.0f) * 0.6f;
     }
 
     /* Boot: Alma pops up from a squash, then opens her eyes. */
@@ -1194,7 +1494,7 @@ void muse_pixel_render(const muse_pose_t *p)
     draw_avatar(&j, feet);
 
     /* The bow sits on the teardrop point, which stays visible above it. */
-    draw_bow(j.cx, j.cy - j.b, bow_wiggle);
+    draw_bow(j.cx, j.cy - j.b, bow_wiggle, eff_mood == ALMA_MOOD_SAD ? 2 : 0);
 
     /* ---- face ---- */
     float eye_y = j.fy - 0.5f;
@@ -1203,6 +1503,7 @@ void muse_pixel_render(const muse_pose_t *p)
     float open = 1.0f - blink;
     mouth_t mouth = MOUTH_SMILE;
     float mouth_open = 0;
+    float gaze_y = s_eyes.gy;
 
     switch (mode) {
     case MUSE_MODE_BOOT:
@@ -1243,15 +1544,45 @@ void muse_pixel_render(const muse_pose_t *p)
     default:
         break;
     }
+    /* Mood faces, IDLE only. Night in IDLE closes her eyes peacefully. */
+    if (night_idle) {
+        open = 0;
+    } else switch (eff_mood) {
+    case ALMA_MOOD_HUNGRY:
+        gaze_y = 0.7f;
+        mouth = MOUTH_SAD;
+        break;
+    case ALMA_MOOD_SLEEPY:
+        open *= 0.45f;
+        mouth = fracf(t * 0.25f) < 0.35f ? MOUTH_O : MOUTH_SMILE;
+        break;
+    case ALMA_MOOD_SAD:
+        open *= 0.65f;
+        mouth = MOUTH_SAD;
+        break;
+    case ALMA_MOOD_SICK:
+        mouth = MOUTH_SAD;
+        break;
+    case ALMA_MOOD_EXCITED:
+        style = EYES_STAR;
+        mouth = MOUTH_GRIN;
+        break;
+    default:
+        break;
+    }
     if (happy > 0.2f && mode != MUSE_MODE_ERROR) {
         style = EYES_HAPPY;
         mouth = MOUTH_GRIN;
     }
 
     float gaze_x = s_eyes.gx;
+    if (eff_mood == ALMA_MOOD_SICK) {
+        gaze_x = sinf(t * 7.0f) * 0.5f;
+        gaze_y = sinf(t * 5.0f) * 0.3f;
+    }
     if (mode == MUSE_MODE_SPEAKING) gaze_x = clampf(gaze_x + speech.gaze, -1, 1);
-    draw_eye(j.fx - eye_dx, eye_y, open, style, gaze_x, s_eyes.gy, -1);
-    draw_eye(j.fx + eye_dx, eye_y, open, style, gaze_x, s_eyes.gy, 1);
+    draw_eye(j.fx - eye_dx, eye_y, open, style, gaze_x, gaze_y, -1);
+    draw_eye(j.fx + eye_dx, eye_y, open, style, gaze_x, gaze_y, 1);
 
     /* Tiny brows for the expressive states. */
     int bl = iround(j.fx - eye_dx), br = iround(j.fx + eye_dx), by = iround(eye_y) - 4;
@@ -1269,6 +1600,10 @@ void muse_pixel_render(const muse_pose_t *p)
         int raise = iround(speech.brow * 2);
         px(bl - 1, by - raise, C_BROW); px(bl, by - raise, C_BROW);
         px(br - 1, by - raise, C_BROW); px(br, by - raise, C_BROW);
+    } else if (eff_mood == ALMA_MOOD_SAD) {
+        /* Droopy brows, slanting down toward the middle. */
+        px(bl - 1, by - 1, C_BROW); px(bl, by, C_BROW);
+        px(br, by, C_BROW); px(br + 1, by - 1, C_BROW);
     }
 
     float blush = 0.55f + happy * 0.45f + (mode == MUSE_MODE_SPEAKING ? 0.15f : 0.0f);
@@ -1276,6 +1611,9 @@ void muse_pixel_render(const muse_pose_t *p)
     draw_blush(iround(j.fx + j.fa * 0.72f), iround(eye_y + 2), blush);
 
     draw_mouth(iround(j.fx), iround(eye_y + 3), mouth, mouth_open);
+
+    /* Outfits and mood props, over the face where they belong. */
+    draw_alma_look(&j, eye_y, eye_dx, t, outfit, eff_mood, idle);
 
     /* ---- foreground ---- */
     draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);

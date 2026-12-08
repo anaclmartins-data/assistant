@@ -23,6 +23,45 @@ static void check_map(const char *name, float temp, int code, float wind, bool n
     }
 }
 
+static void check_parse(const char *name, const char *json, bool want_ok,
+                        float want_temp, int want_code, float want_wind)
+{
+    s_checks++;
+    float temp = -999, wind = -999;
+    int code = -999;
+    bool ok = alma_weather_parse(json, &temp, &code, &wind);
+    if (ok != want_ok) {
+        printf("FAIL %s: ok=%d want ok=%d (temp=%.1f code=%d wind=%.1f)\n",
+               name, (int)ok, (int)want_ok, temp, code, wind);
+        s_failures++;
+        return;
+    }
+    if (!want_ok) { printf("ok   %s rejected\n", name); return; }
+    if (temp < want_temp - 0.05f || temp > want_temp + 0.05f
+        || code != want_code || wind < want_wind - 0.05f || wind > want_wind + 0.05f) {
+        printf("FAIL %s: got %.1fC code %d wind %.1f, want %.1fC code %d wind %.1f\n",
+               name, temp, code, wind, want_temp, want_code, want_wind);
+        s_failures++;
+    } else {
+        printf("ok   %s -> %.1fC code %d wind %.1f\n", name, temp, code, wind);
+    }
+}
+
+static void check_parse_maps(const char *name, const char *json, alma_outfit_t want)
+{
+    s_checks++;
+    float temp = 0, wind = 0;
+    int code = 0;
+    if (!alma_weather_parse(json, &temp, &code, &wind)
+        || alma_weather_outfit(temp, code, wind, false) != want) {
+        printf("FAIL %s: parse/map wrong (temp=%.1f code=%d wind=%.1f)\n",
+               name, temp, code, wind);
+        s_failures++;
+    } else {
+        printf("ok   %s -> outfit %d\n", name, (int)want);
+    }
+}
+
 int main(void)
 {
     /* Mapping: first match wins (snow > rain > cold > sun > wind > night > none). */
@@ -41,44 +80,77 @@ int main(void)
     check_map("none, 15C code 2 day", 15.0f, 2, 5.0f, false, ALMA_OUTFIT_NONE);
     check_map("none, 18C code 0 day", 18.0f, 0, 5.0f, false, ALMA_OUTFIT_NONE);
 
-    /* Parser: real Open-Meteo "current" shape. */
-    s_checks++;
-    const char *sample = "{\"latitude\":51.5,\"current\":{\"time\":\"2026-12-08T15:15\","
-                         "\"temperature_2m\":9.4,\"weather_code\":3,\"wind_speed_10m\":9.4}}";
-    float temp = 0, wind = 0;
-    int code = 0;
-    if (!alma_weather_parse(sample, &temp, &code, &wind) || temp < 9.3f || temp > 9.5f
-        || code != 3 || wind < 9.3f || wind > 9.5f) {
-        printf("FAIL parse sample: ok=%d temp=%.1f code=%d wind=%.1f\n",
-               alma_weather_parse(sample, &temp, &code, &wind), temp, code, wind);
-        s_failures++;
-    } else {
-        printf("ok   parse sample -> %.1fC code %d wind %.1f\n", temp, code, wind);
-        /* And the parsed values map to cold, as London is right now. */
-        s_checks++;
-        if (alma_weather_outfit(temp, code, wind, false) != ALMA_OUTFIT_COLD) {
-            printf("FAIL parsed sample does not map to cold\n");
-            s_failures++;
-        } else {
-            printf("ok   parsed sample maps to cold\n");
-        }
-    }
+    /* Parser: the old sample (no current_units) still works. */
+    check_parse("parse old sample (no units)",
+        "{\"latitude\":51.5,\"current\":{\"time\":\"2026-12-08T15:15\","
+        "\"temperature_2m\":9.4,\"weather_code\":3,\"wind_speed_10m\":9.4}}",
+        true, 9.4f, 3, 9.4f);
 
-    /* Parser failure: garbage / missing keys must not produce an outfit. */
-    s_checks++;
-    if (alma_weather_parse("not json at all", &temp, &code, &wind)) {
-        printf("FAIL parse garbage accepted\n");
-        s_failures++;
-    } else {
-        printf("ok   parse garbage rejected\n");
-    }
-    s_checks++;
-    if (alma_weather_parse("{\"current\":{\"temperature_2m\":9.4}}", &temp, &code, &wind)) {
-        printf("FAIL parse incomplete accepted\n");
-        s_failures++;
-    } else {
-        printf("ok   parse incomplete rejected\n");
-    }
+    /* Parser: the REAL live Open-Meteo reply, verbatim (fetched 2026-12-08
+     * ~21:14 GMT). This is the regression case: the old parser failed it
+     * because "current_units" lists the same keys with string values
+     * ("temperature_2m":"°C") before the real "current" object. */
+    check_parse("parse LIVE response 21:00 (current_units first)",
+        "{\"latitude\":51.49349,\"longitude\":-0.13172913,"
+        "\"generationtime_ms\":0.13256072998046875,\"utc_offset_seconds\":0,"
+        "\"timezone\":\"Europe/London\",\"timezone_abbreviation\":\"GMT\",\"elevation\":1.0,"
+        "\"current_units\":{\"time\":\"iso8601\",\"interval\":\"seconds\","
+        "\"temperature_2m\":\"\xC2\xB0""C\",\"weather_code\":\"wmo code\","
+        "\"wind_speed_10m\":\"km/h\"},"
+        "\"current\":{\"time\":\"2026-12-08T21:00\",\"interval\":900,"
+        "\"temperature_2m\":9.4,\"weather_code\":3,\"wind_speed_10m\":10.4}}",
+        true, 9.4f, 3, 10.4f);
+    check_parse_maps("live response maps to cold",
+        "{\"latitude\":51.49349,\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\","
+        "\"weather_code\":\"wmo code\",\"wind_speed_10m\":\"km/h\"},"
+        "\"current\":{\"time\":\"2026-12-08T21:00\",\"temperature_2m\":9.4,"
+        "\"weather_code\":3,\"wind_speed_10m\":10.4}}",
+        ALMA_OUTFIT_COLD);
+
+    /* Parser: other weather shapes through the real response format. */
+    check_parse_maps("live shape, rain 12C code 61",
+        "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
+        "{\"temperature_2m\":12.0,\"weather_code\":61,\"wind_speed_10m\":10.0}}",
+        ALMA_OUTFIT_RAIN);
+    check_parse_maps("live shape, snow -1C code 71",
+        "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
+        "{\"temperature_2m\":-1.0,\"weather_code\":71,\"wind_speed_10m\":5.0}}",
+        ALMA_OUTFIT_SNOW);
+    check_parse_maps("live shape, sun 27C code 0",
+        "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
+        "{\"temperature_2m\":27.0,\"weather_code\":0,\"wind_speed_10m\":5.0}}",
+        ALMA_OUTFIT_SUN);
+    check_parse_maps("live shape, wind 15C code 1 wind 35",
+        "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
+        "{\"temperature_2m\":15.0,\"weather_code\":1,\"wind_speed_10m\":35.0}}",
+        ALMA_OUTFIT_WIND);
+
+    /* Parser: numeric edge cases. */
+    check_parse("integer values (no decimals)",
+        "{\"current\":{\"temperature_2m\":9,\"weather_code\":3,\"wind_speed_10m\":10}}",
+        true, 9.0f, 3, 10.0f);
+    check_parse("negative temp, keys in different order",
+        "{\"current\":{\"wind_speed_10m\":4.5,\"weather_code\":71,\"temperature_2m\":-3.2}}",
+        true, -3.2f, 71, 4.5f);
+    check_parse("whitespace around colons",
+        "{\"current\": { \"temperature_2m\" : 9.4 , \"weather_code\" : 3 , "
+        "\"wind_speed_10m\" : 10.4 }}",
+        true, 9.4f, 3, 10.4f);
+
+    /* Parser failure: garbage / missing keys / units only must not produce an outfit. */
+    check_parse("parse garbage rejected", "not json at all", false, 0, 0, 0);
+    check_parse("parse incomplete rejected",
+        "{\"current\":{\"temperature_2m\":9.4}}", false, 0, 0, 0);
+    check_parse("parse units-only rejected (no current object)",
+        "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\",\"weather_code\":\"wmo code\","
+        "\"wind_speed_10m\":\"km/h\"}}",
+        false, 0, 0, 0);
+    check_parse("parse truncated response rejected",
+        "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
+        "{\"temperature_2m\":9.4,\"weather_code\":",
+        false, 0, 0, 0);
+    check_parse("parse empty rejected", "", false, 0, 0, 0);
+    check_parse("parse null rejected", NULL, false, 0, 0, 0);
 
     printf("%s: %d check(s), %d failure(s)\n", s_failures ? "FAILED" : "ALL PASSED", s_checks, s_failures);
     return s_failures ? 1 : 0;

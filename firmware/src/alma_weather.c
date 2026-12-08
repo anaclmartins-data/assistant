@@ -50,28 +50,64 @@ alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool i
     return ALMA_OUTFIT_NONE;
 }
 
-/* Find "key":<number> in the JSON and read the number. The Open-Meteo
- * "current" object has each key exactly once. */
-static bool find_number(const char *json, const char *key, double *out)
+/* Find "key":<number> between [begin, end) and read the number, tolerating
+ * whitespace around the colon. The key must be followed by a JSON number:
+ * a quoted string value (e.g. "°C") is not a match, the search continues
+ * past it instead of failing outright. */
+static bool find_number_in(const char *begin, const char *end, const char *key, double *out)
 {
-    if (!json || !key || !out) return false;
+    if (!begin || !end || !key || !out) return false;
     char pat[32];
-    if (snprintf(pat, sizeof(pat), "\"%s\":", key) < 0) return false;
-    const char *p = strstr(json, pat);
-    if (!p) return false;
-    char *end = NULL;
-    double v = strtod(p + strlen(pat), &end);
-    if (end == p + strlen(pat)) return false;
-    *out = v;
-    return true;
+    if (snprintf(pat, sizeof(pat), "\"%s\"", key) < 0) return false;
+    size_t pat_len = strlen(pat);
+    const char *p = begin;
+    while (p && p + pat_len <= end) {
+        p = strstr(p, pat);
+        if (!p || p + pat_len > end) return false;
+        const char *q = p + pat_len;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r')) q++;
+        if (q >= end || *q != ':') { p = p + pat_len; continue; }
+        q++;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r')) q++;
+        if (q >= end) return false;
+        char *num_end = NULL;
+        double v = strtod(q, &num_end);
+        if (num_end != NULL && num_end > q && num_end <= end) {
+            *out = v;
+            return true;
+        }
+        /* Value was not a number (e.g. a units string): keep looking. */
+        p = q;
+    }
+    return false;
 }
 
 bool alma_weather_parse(const char *json, float *temp_c, int *code, float *wind_kmh)
 {
+    if (!json) return false;
+    /* BUG (fixed 2026-12-08): the old parser searched the whole body for
+     * "temperature_2m": etc. The live Open-Meteo reply puts a
+     * "current_units" object BEFORE "current", and it contains the same
+     * keys with string values ("temperature_2m":"°C", "weather_code":
+     * "wmo code", "wind_speed_10m":"km/h"). strtod on the opening quote
+     * of "°C" parsed nothing, so every live fetch reported "parse
+     * failed" and the outfit never changed. The host test never caught
+     * it because its sample omitted current_units. Now we only look
+     * inside the "current" object, whose values are real numbers. */
+    const char *cur = strstr(json, "\"current\"");
+    if (!cur) return false;
+    const char *colon = strchr(cur, ':');
+    if (!colon) return false;
+    const char *p = colon + 1;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p != '{') return false;
+    const char *obj_end = strchr(p, '}');
+    if (!obj_end) return false;
+    const char *begin = p + 1;
     double t = 0, w = 0, c = 0;
-    if (!find_number(json, "temperature_2m", &t)) return false;
-    if (!find_number(json, "weather_code", &c)) return false;
-    if (!find_number(json, "wind_speed_10m", &w)) return false;
+    if (!find_number_in(begin, obj_end, "temperature_2m", &t)) return false;
+    if (!find_number_in(begin, obj_end, "weather_code", &c)) return false;
+    if (!find_number_in(begin, obj_end, "wind_speed_10m", &w)) return false;
     if (temp_c) *temp_c = (float)t;
     if (code) *code = (int)c;
     if (wind_kmh) *wind_kmh = (float)w;

@@ -1,4 +1,4 @@
-# Project Orfeu
+# Project Alma
 
 Portable, expressive AI companion inspired by Muse Charm. Companion: Alma — Ana's friend and personal assistant first, a Tamagotchi-like companion with needs, mood and growth. Role for Claude: lead embedded systems and AI engineer.
 
@@ -67,3 +67,6 @@ Install tools only with the user's approval.
 - Repo v0.1.1, commit b5d507a, 2026-12-08.
 - Next: Alma — see `prompts/alma-prompt.md` (permanent avatar, weather outfits, Tamagotchi MVP), then `prompts/alma-followup-prompts.md` (games/growth, proactive, wireless updates), one prompt at a time.
 - Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval.
+
+## Rename note (2026-12-08)
+The project is now called Alma throughout user-facing docs and prompts. Code identifiers still use the old name in places — `firmware/src/orfeu_update.*`, `firmware/sdkconfig.orfeu`, `firmware/patches/0001-orfeu-update.patch`, `scripts/build-orfeu.sh`, `ORFEU_*` env vars, `ORFEU_SIGNING_KEY` (GitHub secret), `~/.orfeu`, and the console command `>orfeu_update`. Do NOT rename those by sed alone: renaming them needs a file rename, a secret rename in GitHub, moving `~/.orfeu`, and a full build + OTA test on the Mac Mini. Treat that as a separate refactor task.

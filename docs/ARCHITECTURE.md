@@ -1,11 +1,11 @@
-# Orfeu architecture (living document)
+# Alma architecture (living document)
 
 ## Target
 ```
  iPhone (Muse app: pairing, Wi-Fi, account)          GitHub (source, Actions firmware builds, releases)
         |                                                         |
         v                                                         v (signed OTA, later)
-   Muse cloud  <--- Wi-Fi/TLS tunnel --->  Orfeu device (ESP32-S3, Muse Gadget SDK firmware)
+   Muse cloud  <--- Wi-Fi/TLS tunnel --->  Alma device (ESP32-S3, Muse Gadget SDK firmware)
    (conversation AI)                          display, touch, mic, speaker, IMU, battery
 ```
 Phase 1-3 use the stock Muse backend unchanged: the device is a thin client (push-to-talk audio up, text/audio and
@@ -22,7 +22,7 @@ restrictions, so a custom backend must not reuse the token to talk to non-Muse s
 ## Layers
 1. **Platform**: ESP-IDF v6.0.3 + Muse Gadget SDK (pinned submodule, unmodified).
 2. **Board**: `waveshare-s3-18` profile (SDK-provided). Our fixes go in patches, not edits to the submodule.
-3. **Orfeu layer** (later): personality/expressions, lesson modes, memory/progress, touch/motion interactions.
+3. **Alma layer** (later): personality/expressions, lesson modes, memory/progress, touch/motion interactions.
 4. **Updates**: GitHub Actions builds signed images; device fetches OTA over Wi-Fi so the user can develop from
    an iPhone. USB (ROM bootloader) always remains the recovery path.
 

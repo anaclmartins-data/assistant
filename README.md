@@ -1,4 +1,4 @@
-# Orfeu (assistant) — Alma
+# Alma (assistant)
 
 Portable expressive AI companion, inspired by Muse Charm. Alma is Ana's friend and personal assistant first — a Tamagotchi-like companion with needs, mood and growth, who also helps day-to-day.
 

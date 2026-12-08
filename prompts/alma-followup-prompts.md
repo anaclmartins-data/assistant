@@ -1,6 +1,6 @@
-# Orfeu / Alma — follow-up prompts for Claude Code
+# Alma — follow-up prompts for Claude Code
 
-Only paste these after the Alma prompt (`orfeu-alma-prompt.md`) is done and tested on the device. Paste one at a time, in order. Do not proceed to the next prompt until the current one is validated on the device.
+Only paste these after the Alma prompt (`alma-prompt.md`) is done and tested on the device. Paste one at a time, in order. Do not proceed to the next prompt until the current one is validated on the device.
 
 Hardware and rules are the same as in the Alma prompt: Waveshare ESP32-S3-Touch-AMOLED-1.8 V2, SDK target `s3-18`, official Muse Gadget SDK, reuse the SDK wherever possible, never expose or commit tokens, preserve USB recovery, work incrementally, implement the smallest working solution, test on the device, commit working changes to Git, maintain `CLAUDE.md`.
 
@@ -54,8 +54,8 @@ Make Alma proactive, not just reactive. She should come to Ana, gently, instead 
 - In the evening Alma gets sleepy, dims her screen, and sums up the day in one short message.
 
 ### Assistant tasks on the device
-- Make sure these work by voice on Orfeu, using Muse in the cloud: reminders, timers, notes and to-dos, quick questions, weather and news.
-- Do not rebuild calendar, email or shopping in firmware. Those live in Muse and in Ana's connected apps. The firmware work here is only to trigger them and show the result on Orfeu's screen, in Alma's voice.
+- Make sure these work by voice on Alma, using Muse in the cloud: reminders, timers, notes and to-dos, quick questions, weather and news.
+- Do not rebuild calendar, email or shopping in firmware. Those live in Muse and in Ana's connected apps. The firmware work here is only to trigger them and show the result on Alma's screen, in Alma's voice.
 
 Report back: what you added, how to test the morning briefing, a need alert, and the evening wind-down, what failed, and the exact commands to build, flash and revert.
 
@@ -73,7 +73,7 @@ Goal: update Alma's firmware over Wi-Fi, so day-to-day development can be done f
 - Secure wireless firmware updates using GitHub Actions and versioned releases.
 - Signed firmware, board-compatibility validation (must refuse a build for the wrong board), and rollback to the previous working firmware if an update fails or the new firmware does not boot.
 - Credential preservation: a wireless update must not wipe Wi-Fi credentials, pairing, Alma's saved needs / growth state, or the SDK token.
-- A touchscreen update interface on Orfeu: show that an update is available, start it, show progress, and show success / failure.
+- A touchscreen update interface on Alma: show that an update is available, start it, show progress, and show success / failure.
 - Two consecutive successful wireless updates, tested on the device, before calling this done.
 - Recovery testing: prove that a failed / corrupted update can be recovered — first by rollback, and as a last resort by USB flash from the Mac Mini.
 

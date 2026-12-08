@@ -1,0 +1,111 @@
+diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
+index b5a9d44..83c4aa8 100644
+--- a/esp32/components/muse/muse_settings_ui.c
++++ b/esp32/components/muse/muse_settings_ui.c
+@@ -2414,6 +2414,21 @@ static void build_pass_lock_page(lv_obj_t *tile)
+ /* ---------- About ---------- */
+ 
+ static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
++/* Orfeu: signed update from GitHub Releases (main/orfeu_update.c). */
++typedef enum { ORFEU_UPD_IDLE, ORFEU_UPD_CHECKING, ORFEU_UPD_UP_TO_DATE, ORFEU_UPD_AVAILABLE, ORFEU_UPD_INSTALLING, ORFEU_UPD_FAILED } orfeu_upd_state_t;
++extern bool orfeu_update_check(void);
++extern bool orfeu_update_install(void);
++extern orfeu_upd_state_t orfeu_update_state(char *msg, size_t cap);
++static lv_obj_t *s_orfeu_btn_lbl, *s_orfeu_note;
++static void on_orfeu_update(lv_event_t *e)
++{
++    (void)e;
++    if (orfeu_update_state(NULL, 0) == ORFEU_UPD_AVAILABLE) {
++        orfeu_update_install();
++    } else {
++        orfeu_update_check();
++    }
++}
+ static const char *about_hint(void)
+ {
+     return muse_settings_developer() ? "Muse Gadgets. Developer mode is on." : "Muse Gadgets. Tap FW five times for developer mode.";
+@@ -2431,6 +2446,8 @@ static void build_about_page(lv_obj_t *tile)
+     lv_obj_add_event_cb(lv_obj_get_parent(s_about_fw), on_about_fw, LV_EVENT_CLICKED, NULL);
+     s_about_id = info_row(list, "ID");
+     s_about_reset = info_row(list, "Last reset");
++    button(list, "Check for update", COLOR_ACCENT, on_orfeu_update, &s_orfeu_btn_lbl);
++    s_orfeu_note = note(list, "");
+     s_about_note = note(list, about_hint());
+     s_fw_taps = 0;
+ }
+@@ -2443,6 +2460,11 @@ static void tick_about(void)
+     muse_ble_status(&b);
+     set_text(s_about_id, b.name);
+     set_text(s_about_reset, muse_settings_ui_last_reset());
++    char umsg[96];
++    orfeu_upd_state_t ust = orfeu_update_state(umsg, sizeof(umsg));
++    set_text(s_orfeu_btn_lbl, ust == ORFEU_UPD_AVAILABLE ? "Install update"
++                              : ust == ORFEU_UPD_CHECKING || ust == ORFEU_UPD_INSTALLING ? "Working..." : "Check for update");
++    set_text(s_orfeu_note, umsg);
+     /* The tap counter goes back to the hint once the taps stop. */
+     if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
+         s_fw_taps = 0;
+diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
+index 8ea7608..a101071 100644
+--- a/esp32/main/CMakeLists.txt
++++ b/esp32/main/CMakeLists.txt
+@@ -38,6 +38,7 @@ set(GADGET_SRCS
+     "stack_monitor.c"
+     "bug_report.c"
+     "ota.c"
++    "orfeu_update.c"
+     "image_fetch.c"
+     "session_image.c"
+     "mg_face.c"
+@@ -221,6 +222,11 @@ idf_component_register(
+     REQUIRES ${GADGET_REQUIRES}
+ )
+ 
++# Orfeu: a rollback-test image (build-orfeu.sh --crash) aborts at boot.
++if(ORFEU_TEST_CRASH)
++    target_compile_definitions(${COMPONENT_LIB} PRIVATE ORFEU_TEST_CRASH=1)
++endif()
++
+ # Apply only to main; the selected component exports the include directories.
+ if(control_component)
+     target_compile_definitions(${COMPONENT_LIB} PRIVATE
+diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
+index 1b75bc0..4ff3d97 100644
+--- a/esp32/main/muse_glue.c
++++ b/esp32/main/muse_glue.c
+@@ -48,6 +48,7 @@
+ #include "noise_control.h"
+ #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
+ #include "sdk_token_console.h"
++#include "orfeu_update.h"
+ #endif
+ #include "session_image.h"
+ #include "mg_face.h"
+@@ -956,6 +957,7 @@ static bool console_line(const char *line) {
+ #endif
+ 
+ void muse_glue_start(void) {
++    orfeu_update_init();   // Orfeu: GitHub-release updater (orfeu_update.c)
+     // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
+     // pressed in the first 3 s and held 10 s. Watched from here, the boot's
+     // start, so the window is still open; the key is read raw as in SAFE.
+diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
+index 3687f5d..8ba37ec 100644
+--- a/esp32/main/sdk_token_console.c
++++ b/esp32/main/sdk_token_console.c
+@@ -18,6 +18,7 @@
+ #include "muse_local_press.h"
+ #include "muse_restart.h"
+ #include "sdk_token_console.h"
++#include "orfeu_update.h"
+ 
+ #include <stdio.h>
+ #include <string.h>
+@@ -120,6 +121,7 @@ done:
+ 
+ bool sdk_token_console_command(const char *line) {
+     if (proxy_command(line)) return true;
++    if (orfeu_update_console(line)) return true;   // Orfeu: >orfeu_update=check|install, >orfeu_update?
+     if (!strcmp(line, "version")) {
+         // The web flasher reads the version back before it says Done.
+         printf("@version %s\n", esp_app_get_description()->version);

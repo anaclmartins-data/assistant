@@ -1,0 +1,84 @@
+name: firmware
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create releases
+
+env:
+  IDF_VERSION: v6.0.3
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build dfu-util python3-venv libusb-1.0-0
+
+      - name: Cache ESP-IDF
+        id: idf-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/esp/esp-idf-v6
+            ~/.espressif
+          key: idf-${{ env.IDF_VERSION }}-esp32s3-${{ runner.os }}
+
+      - name: Install ESP-IDF ${{ env.IDF_VERSION }}
+        if: steps.idf-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -b "$IDF_VERSION" --recursive --shallow-submodules --depth 1 \
+            https://github.com/espressif/esp-idf.git ~/esp/esp-idf-v6
+          ~/esp/esp-idf-v6/install.sh esp32s3
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.ORFEU_SIGNING_KEY }}
+        run: |
+          mkdir -p ~/.orfeu
+          if [ -n "$KEY" ]; then
+            umask 077; printf '%s\n' "$KEY" > ~/.orfeu/signing_key.pem
+            echo "SIGNED_WITH_REAL_KEY=1" >> "$GITHUB_ENV"
+          else
+            # No secret (e.g. a fork): a throwaway key, only to prove the build compiles. Never released.
+            . ~/esp/esp-idf-v6/export.sh >/dev/null
+            espsecure generate-signing-key --version 2 --scheme rsa3072 ~/.orfeu/signing_key.pem
+          fi
+
+      - name: Version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: scripts/build-orfeu.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Check signing key matches the one the boards trust
+        if: env.SIGNED_WITH_REAL_KEY == '1'
+        run: |
+          . ~/esp/esp-idf-v6/export.sh >/dev/null
+          espsecure signature-info-v2 dist/*.bin | tee sig.txt
+          got=$(grep "Public key digest for block 0" sig.txt | sed 's/.*: //' | tr -d ' ')
+          want=$(tr -d '[:space:]' < firmware/trusted-key.digest)
+          [ "$got" = "$want" ] || { echo "image is signed with the wrong key"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ steps.ver.outputs.version }}
+          path: dist/
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNED_WITH_REAL_KEY == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.bin dist/manifest.json dist/SHA256SUMS \
+            --title "Orfeu $GITHUB_REF_NAME" --generate-notes --latest

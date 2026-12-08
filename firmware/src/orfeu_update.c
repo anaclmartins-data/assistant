@@ -1,0 +1,195 @@
+// Orfeu signed OTA: reuses the SDK's ota_start() for the download, version gate, chip/model checks, RSA
+// signature (against the key of the RUNNING app) and rollback. This file only adds: where to look
+// (GitHub Releases of ORFEU_REPO), a manifest naming the board, and a URL allow-list.
+#include "orfeu_update.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "ota.h"
+#include "sdkconfig.h"
+
+#ifndef ORFEU_REPO
+#define ORFEU_REPO "anaclmartins-data/assistant"
+#endif
+#define RELEASES   "https://github.com/" ORFEU_REPO "/releases/"
+#define MANIFEST   RELEASES "latest/download/manifest.json"
+#define ASSET_PFX  RELEASES "download/"   // every image URL must start with this
+#define BOARD_ID   CONFIG_MUSE_DEVICE_MODEL_ID
+#define BODY_MAX   2048
+
+static const char *TAG = "orfeu.update";
+
+static orfeu_upd_state_t s_state = ORFEU_UPD_IDLE;
+static char s_msg[96] = "";
+static char s_url[256] = "";       // image URL from the last check
+static char s_version[32] = "";
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void set_state(orfeu_upd_state_t st, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void set_state(orfeu_upd_state_t st, const char *fmt, ...) {
+    char m[sizeof(s_msg)];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(m, sizeof(m), fmt, ap);
+    va_end(ap);
+    taskENTER_CRITICAL(&s_lock);
+    s_state = st;
+    memcpy(s_msg, m, sizeof(s_msg));
+    taskEXIT_CRITICAL(&s_lock);
+    ESP_LOGI(TAG, "state %d: %s", (int)st, m);
+}
+
+orfeu_upd_state_t orfeu_update_state(char *msg, size_t cap) {
+    taskENTER_CRITICAL(&s_lock);
+    orfeu_upd_state_t st = s_state;
+    if (msg && cap) snprintf(msg, cap, "%s", s_msg);
+    taskEXIT_CRITICAL(&s_lock);
+    return st;
+}
+
+static bool busy(void) {
+    orfeu_upd_state_t st = orfeu_update_state(NULL, 0);
+    return st == ORFEU_UPD_CHECKING || st == ORFEU_UPD_INSTALLING;
+}
+
+// Numeric X.Y.Z compare; anything after the third number ("+g1234.dirty") is ignored. >0: a newer than b.
+static int ver_cmp(const char *a, const char *b) {
+    long x[3] = {0}, y[3] = {0};
+    sscanf(a, "%ld.%ld.%ld", &x[0], &x[1], &x[2]);
+    sscanf(b, "%ld.%ld.%ld", &y[0], &y[1], &y[2]);
+    for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] > y[i] ? 1 : -1;
+    return 0;
+}
+
+typedef struct { char buf[BODY_MAX]; size_t len; } body_t;
+
+static esp_err_t on_http(esp_http_client_event_t *e) {
+    if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data && e->data_len > 0) {
+        body_t *b = e->user_data;
+        size_t n = (size_t)e->data_len;
+        if (b->len + n < sizeof(b->buf)) { memcpy(b->buf + b->len, e->data, n); b->len += n; b->buf[b->len] = 0; }
+    }
+    return ESP_OK;
+}
+
+static void check_task(void *arg) {
+    (void)arg;
+    const char *running = esp_app_get_description()->version;
+    body_t *b = calloc(1, sizeof(*b));
+    if (!b) { set_state(ORFEU_UPD_FAILED, "out of memory"); vTaskDelete(NULL); return; }
+    esp_http_client_config_t cfg = {
+        .url = MANIFEST,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .event_handler = on_http,
+        .user_data = b,
+        .timeout_ms = 15000,
+        .max_redirection_count = 5,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    esp_err_t err = c ? esp_http_client_perform(c) : ESP_FAIL;
+    int status = c ? esp_http_client_get_status_code(c) : 0;
+    if (c) esp_http_client_cleanup(c);
+    if (err != ESP_OK || status != 200) {
+        set_state(ORFEU_UPD_FAILED, "no release info (%s, HTTP %d)", esp_err_to_name(err), status);
+        goto out;
+    }
+    cJSON *root = cJSON_Parse(b->buf);
+    const cJSON *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
+    const cJSON *board = cJSON_GetObjectItemCaseSensitive(root, "board");
+    const cJSON *url = cJSON_GetObjectItemCaseSensitive(root, "url");
+    if (!cJSON_IsString(ver) || !cJSON_IsString(board) || !cJSON_IsString(url)) {
+        set_state(ORFEU_UPD_FAILED, "bad release info");
+    } else if (strcmp(board->valuestring, BOARD_ID) != 0) {
+        set_state(ORFEU_UPD_FAILED, "release is for another board");
+    } else if (strncmp(url->valuestring, ASSET_PFX, strlen(ASSET_PFX)) != 0 || strlen(url->valuestring) >= sizeof(s_url)
+               || strlen(ver->valuestring) >= sizeof(s_version)) {
+        set_state(ORFEU_UPD_FAILED, "release URL not allowed");
+    } else if (ver_cmp(ver->valuestring, running) <= 0) {
+        set_state(ORFEU_UPD_UP_TO_DATE, "up to date (%s)", running);
+    } else {
+        taskENTER_CRITICAL(&s_lock);
+        snprintf(s_url, sizeof(s_url), "%s", url->valuestring);
+        snprintf(s_version, sizeof(s_version), "%s", ver->valuestring);
+        taskEXIT_CRITICAL(&s_lock);
+        set_state(ORFEU_UPD_AVAILABLE, "%s available", ver->valuestring);
+    }
+    cJSON_Delete(root);
+out:
+    free(b);
+    vTaskDelete(NULL);
+}
+
+bool orfeu_update_check(void) {
+    if (busy()) return false;
+    set_state(ORFEU_UPD_CHECKING, "checking...");
+    if (xTaskCreate(check_task, "orfeu_chk", 6144, NULL, 4, NULL) != pdPASS) {
+        set_state(ORFEU_UPD_FAILED, "could not start");
+        return false;
+    }
+    return true;
+}
+
+static void on_ota(const ota_event_t *ev, void *user) {
+    (void)user;
+    switch (ev->result) {
+    case OTA_RESULT_APPLIED: set_state(ORFEU_UPD_INSTALLING, "installed %s, restarting", ev->new_version ? ev->new_version : "?"); break;
+    case OTA_RESULT_SKIPPED: set_state(ORFEU_UPD_FAILED, "skipped: %s", ev->detail ? ev->detail : ""); break;
+    case OTA_RESULT_REFUSED: set_state(ORFEU_UPD_FAILED, "refused: %s", ev->detail ? ev->detail : ""); break;
+    default:                 set_state(ORFEU_UPD_FAILED, "failed: %s", ev->detail ? ev->detail : ""); break;
+    }
+}
+
+static bool install_url(const char *url) {
+    if (strncmp(url, ASSET_PFX, strlen(ASSET_PFX)) != 0) {
+        set_state(ORFEU_UPD_FAILED, "URL not allowed");
+        return false;
+    }
+    set_state(ORFEU_UPD_INSTALLING, "downloading, do not power off");
+    ota_start(url, false, on_ota, NULL);   // the SDK's updater: https only, model/chip/version/signature checks
+    return true;
+}
+
+bool orfeu_update_install(void) {
+    char url[sizeof(s_url)];
+    taskENTER_CRITICAL(&s_lock);
+    bool ok = s_state == ORFEU_UPD_AVAILABLE && s_url[0];
+    snprintf(url, sizeof(url), "%s", s_url);
+    taskEXIT_CRITICAL(&s_lock);
+    return ok && install_url(url);
+}
+
+bool orfeu_update_console(const char *line) {
+    static const char P[] = "orfeu_update";
+    if (strncmp(line, P, sizeof(P) - 1) != 0) return false;
+    const char *a = line + sizeof(P) - 1;
+    bool ok = true;
+    if (!strcmp(a, "=check")) ok = orfeu_update_check();
+    else if (!strcmp(a, "=install")) ok = orfeu_update_install();
+    else if (!strncmp(a, "=url:", 5)) ok = !busy() && install_url(a + 5);   // dev/test: any asset under ASSET_PFX
+    else if (strcmp(a, "?") != 0) return false;
+    char m[sizeof(s_msg)];
+    orfeu_upd_state_t st = orfeu_update_state(m, sizeof(m));
+    printf("@orfeu_update %s state=%d running=%s msg=%s\n", ok ? "ok" : "busy", (int)st, esp_app_get_description()->version, m);
+    fflush(stdout);
+    return true;
+}
+
+void orfeu_update_init(void) {
+#ifdef ORFEU_TEST_CRASH
+    // Rollback test image: dies before it can be marked valid, so the bootloader must revert it.
+    ESP_LOGE(TAG, "ORFEU_TEST_CRASH build: aborting on purpose");
+    abort();
+#endif
+    ESP_LOGI(TAG, "ready: version %s, board %s, releases %s", esp_app_get_description()->version, BOARD_ID, RELEASES);
+}

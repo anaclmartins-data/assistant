@@ -106,6 +106,13 @@ void alma_pet_get(alma_pet_view_t *v) {
     v->mood = mood_of(&b);
     v->outfit = (alma_outfit_t)b.outfit;
     v->sleeping = b.sleeping;
+    v->age_min = b.age_min;
+    v->stage = b.age_min < 1440 ? 0 : b.age_min < 7 * 1440 ? 1 : b.age_min < 21 * 1440 ? 2 : 3;
+}
+
+const char *alma_stage_name(int stage) {
+    static const char *const n[] = {"Baby", "Child", "Teen", "Adult"};
+    return (unsigned)stage < 4 ? n[stage] : "?";
 }
 
 static void touch_state(void) {

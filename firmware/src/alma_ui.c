@@ -1,6 +1,8 @@
 // Alma's care row at the bottom of the face: [Feed] [4 need bars] [Sleep/Wake]. Gentle colours, no alarms.
 #include "alma_ui.h"
 
+#include <stdio.h>
+
 #include "alma_pet.h"
 
 #define BAR_W 26
@@ -8,7 +10,7 @@
 #define ROW_Y (-10)
 
 static lv_obj_t *s_bar[ALMA_NEED_COUNT];
-static lv_obj_t *s_sleep_lbl;
+static lv_obj_t *s_sleep_lbl, *s_info_lbl;
 
 static void on_feed(lv_event_t *e) { (void)e; alma_pet_feed(); }
 static void on_sleep(lv_event_t *e)
@@ -46,6 +48,19 @@ static void refresh(lv_timer_t *t)
         lv_obj_set_style_bg_color(s_bar[i], lv_color_hex(c), LV_PART_INDICATOR);
     }
     lv_label_set_text(s_sleep_lbl, v.sleeping ? "Wake" : "Sleep");
+    /* Gentle alert text: one line under the clock area, never during quiet hours or sleep. */
+    const char *msg = "";
+    if (!v.sleeping && !alma_pet_quiet_hours()) {
+        if (v.need[ALMA_NEED_HUNGER] < 25) msg = "Alma is hungry";
+        else if (v.need[ALMA_NEED_HAPPY] < 25) msg = "Alma wants a cuddle";
+        else if (v.need[ALMA_NEED_ENERGY] < 20) msg = "Alma is sleepy";
+        else if (v.need[ALMA_NEED_HEALTH] < 25) msg = "Alma needs care";
+    } else if (!v.sleeping) {
+        msg = "Time to wind down";   /* evening: suggest bed instead of nagging */
+    }
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%s  -  %s", alma_stage_name(v.stage), msg[0] ? msg : "all good");
+    lv_label_set_text(s_info_lbl, buf);
 }
 
 void alma_ui_build(lv_obj_t *face)
@@ -70,6 +85,10 @@ void alma_ui_build(lv_obj_t *face)
         lv_obj_set_style_text_color(l, lv_color_hex(0x8A94B0), 0);
         lv_obj_align_to(l, b, LV_ALIGN_OUT_BOTTOM_MID, 0, 3);
     }
+    s_info_lbl = lv_label_create(face);
+    lv_obj_set_style_text_font(s_info_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(s_info_lbl, lv_color_hex(0xA8B4D0), 0);
+    lv_obj_align(s_info_lbl, LV_ALIGN_BOTTOM_MID, 0, ROW_Y - 44);
     lv_timer_create(refresh, 1000, NULL);
     refresh(NULL);
 }

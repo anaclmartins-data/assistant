@@ -13,6 +13,8 @@ typedef struct {
     alma_mood_t mood;
     alma_outfit_t outfit;
     bool sleeping;
+    uint32_t age_min;
+    int stage;   // 0 baby, 1 child, 2 teen, 3 adult (by powered-on time: 1 day, 7 days, 21 days)
 } alma_pet_view_t;
 
 void alma_pet_init(void);
@@ -22,6 +24,7 @@ void alma_pet_pet(void);                 // a tap on Alma
 void alma_pet_set_sleeping(bool sleeping);
 void alma_pet_set_outfit(alma_outfit_t o);   // weather (Prompt/Task 2)
 bool alma_pet_quiet_hours(void);         // 22:00-07:00 by the phone-synced clock (false if the clock is unknown)
+const char *alma_stage_name(int stage);
 const char *alma_mood_name(alma_mood_t m);
 const char *alma_need_name(alma_need_t n);
 bool alma_pet_console(const char *line); // >alma_pet? | =feed|pet|sleep|wake|set:H,P,E,L|ff:MIN|outfit:N

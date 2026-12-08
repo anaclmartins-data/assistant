@@ -98,3 +98,16 @@ Install tools only with the user's approval.
   with the same script.
 - Rename (2026-12-08): all Orfeu identifiers are now Alma (files, `ALMA_*` env vars, `~/.alma`, console command
   `>alma_update`, log tag `alma.update`). Git history still contains the old name.
+
+## Alma firmware features (2026-12-08)
+- Avatar: `firmware/avatar/muse_pixel.c`, drawn by Muse through the SDK avatar tool (`--no-flash` always), committed here and
+  copied into the SDK tree by `build-alma.sh`. Exports `alma_set_look(outfit, mood)`: outfits 0 none,1 rain,2 sun,3 cold,
+  4 snow,5 wind,6 night; moods 0 normal,1 hungry,2 sleepy,3 sad,4 sick,5 excited. See `firmware/avatar/README.md`.
+- Pet core `firmware/src/alma_pet.[ch]`: 4 needs (hunger, happiness, energy, health) saved in NVS namespace "alma" every 5 min and on
+  every care action. Decay only counts powered-on minutes, so nothing decays while unplugged. Health never below 10 (no death).
+  Growth stage from powered minutes: baby <1 day, child <7, teen <21, adult. Quiet hours 22:00-07:00 (phone-synced clock).
+- UI `firmware/src/alma_ui.[ch]`: Feed / Sleep buttons, four need bars, stage + gentle alert line at the bottom of the face;
+  tapping Alma pets her. Hooks live in `firmware/patches/0001-alma-update.patch` (muse_ui.c, muse_glue.c, console, CMake).
+- Console tests: `>alma_pet?`, `>alma_pet=feed|pet|sleep|wake|ff:MIN|set:H,P,E,L|outfit:N`.
+- Not done yet: weather -> outfit automation (needs a weather source: Muse agent can tell the board, or a phone-side feed),
+  games (fidget spinner etc.), accessories-with-use, evening wind-down dimming. Screen appearance of outfits not yet reviewed by Ana.

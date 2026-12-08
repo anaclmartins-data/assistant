@@ -55,19 +55,46 @@ index b5a9d44..d1819d6 100644
      if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
          set_text(s_about, w.ip);
      } else {
+diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
+index d3050f3..083a537 100644
+--- a/esp32/components/muse/muse_ui.c
++++ b/esp32/components/muse/muse_ui.c
+@@ -1052,9 +1052,12 @@ static void build_button_icons(lv_obj_t *face)
+     lv_obj_align(s_aux_icon, a->align, a->x, a->y);
+ }
+ 
++extern void alma_ui_build(lv_obj_t *face);   /* Alma (main/alma_ui.c) */
++extern void alma_pet_pet(void);              /* Alma (main/alma_pet.c) */
+ static void on_canvas_clicked(lv_event_t *e)
+ {
+     (void)e;
++    alma_pet_pet();
+     if (!s_volume_swipe.claimed) {
+         muse_state_make_happy();
+ #if CONFIG_MUSE_AVATAR_SYNC
+@@ -2260,6 +2263,7 @@ static void build_screen(void)
+         lv_obj_align(seg, LV_ALIGN_CENTER, x, meter_y);
+         s_meter[i] = seg;
+     }
++    alma_ui_build(face);   /* Alma: need bars + Feed/Sleep (main/alma_ui.c) */
+ 
+     build_answer(face, ring_in);
+ }
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..6d74498 100644
+index 8ea7608..5443ff2 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,7 @@ set(GADGET_SRCS
+@@ -38,6 +38,9 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
 +    "alma_update.c"
++    "alma_pet.c"
++    "alma_ui.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
-@@ -221,6 +222,11 @@ idf_component_register(
+@@ -221,6 +224,11 @@ idf_component_register(
      REQUIRES ${GADGET_REQUIRES}
  )
  
@@ -80,41 +107,45 @@ index 8ea7608..6d74498 100644
  if(control_component)
      target_compile_definitions(${COMPONENT_LIB} PRIVATE
 diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
-index 1b75bc0..9af01df 100644
+index 1b75bc0..6d2b6b7 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
-@@ -48,6 +48,7 @@
+@@ -48,6 +48,8 @@
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
 +#include "alma_update.h"
++extern void alma_pet_init(void);
  #endif
  #include "session_image.h"
  #include "mg_face.h"
-@@ -956,6 +957,7 @@ static bool console_line(const char *line) {
+@@ -956,6 +958,8 @@ static bool console_line(const char *line) {
  #endif
  
  void muse_glue_start(void) {
++    alma_pet_init();      // Alma: needs and mood (alma_pet.c)
 +    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..ead355a 100644
+index 3687f5d..e50c0ec 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -18,6 +18,7 @@
+@@ -18,6 +18,8 @@
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
 +#include "alma_update.h"
++extern bool alma_pet_console(const char *line);
  
  #include <stdio.h>
  #include <string.h>
-@@ -120,6 +121,7 @@ done:
+@@ -120,6 +122,8 @@ done:
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
++    if (alma_pet_console(line)) return true;   // Alma: >alma_pet?|=feed|...
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.

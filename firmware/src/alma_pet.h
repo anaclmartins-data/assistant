@@ -1,0 +1,27 @@
+// Alma's Tamagotchi core: four needs, mood, saved in flash. Gentle: no death, no punishment.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum { ALMA_NEED_HUNGER, ALMA_NEED_HAPPY, ALMA_NEED_ENERGY, ALMA_NEED_HEALTH, ALMA_NEED_COUNT } alma_need_t;
+// Order matches alma_set_look() in the avatar (firmware/avatar/muse_pixel.c).
+typedef enum { ALMA_MOOD_NORMAL, ALMA_MOOD_HUNGRY, ALMA_MOOD_SLEEPY, ALMA_MOOD_SAD, ALMA_MOOD_SICK, ALMA_MOOD_EXCITED } alma_mood_t;
+typedef enum { ALMA_OUTFIT_NONE, ALMA_OUTFIT_RAIN, ALMA_OUTFIT_SUN, ALMA_OUTFIT_COLD, ALMA_OUTFIT_SNOW, ALMA_OUTFIT_WIND, ALMA_OUTFIT_NIGHT } alma_outfit_t;
+
+typedef struct {
+    uint8_t need[ALMA_NEED_COUNT];   // 0..100, 100 = great
+    alma_mood_t mood;
+    alma_outfit_t outfit;
+    bool sleeping;
+} alma_pet_view_t;
+
+void alma_pet_init(void);
+void alma_pet_get(alma_pet_view_t *v);
+void alma_pet_feed(void);
+void alma_pet_pet(void);                 // a tap on Alma
+void alma_pet_set_sleeping(bool sleeping);
+void alma_pet_set_outfit(alma_outfit_t o);   // weather (Prompt/Task 2)
+bool alma_pet_quiet_hours(void);         // 22:00-07:00 by the phone-synced clock (false if the clock is unknown)
+const char *alma_mood_name(alma_mood_t m);
+const char *alma_need_name(alma_need_t n);
+bool alma_pet_console(const char *line); // >alma_pet? | =feed|pet|sleep|wake|set:H,P,E,L|ff:MIN|outfit:N

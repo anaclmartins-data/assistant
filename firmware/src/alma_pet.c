@@ -1,0 +1,262 @@
+// Alma's Tamagotchi core. State lives in RAM, is saved to NVS (namespace "alma") on care actions and every 5 min.
+// Time only passes while the board runs, so with no battery nothing decays while it is unplugged.
+#include "alma_pet.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "muse_clock.h"
+#include "muse_state.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+
+static const char *TAG = "alma.pet";
+
+// The avatar (Muse's drawing) provides this once it has outfits and moods; absent before that.
+extern void alma_set_look(int outfit, int mood) __attribute__((weak));
+
+#define MAGIC 0xA1AA0001u
+#define SAVE_EVERY_MIN 5
+#define NIGHT_START 22
+#define NIGHT_END 7
+
+typedef struct {
+    uint32_t magic;
+    float need[ALMA_NEED_COUNT];
+    uint8_t sleeping;
+    uint8_t outfit;
+    uint16_t reserved16;
+    uint32_t age_min;         // powered minutes (growth, Prompt A)
+    uint32_t reserved[6];
+} blob_t;
+
+static blob_t s_b;
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_dirty;
+static int s_since_save;
+static int64_t s_last_pet_us;
+static float s_talk_s;
+static esp_timer_handle_t s_min_timer, s_poll_timer;
+
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static void save(void) {
+    nvs_handle_t h;
+    blob_t copy;
+    taskENTER_CRITICAL(&s_lock);
+    copy = s_b;
+    s_dirty = false;
+    s_since_save = 0;
+    taskEXIT_CRITICAL(&s_lock);
+    if (nvs_open("alma", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_blob(h, "pet", &copy, sizeof(copy)) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+static void load(void) {
+    memset(&s_b, 0, sizeof(s_b));
+    s_b.magic = MAGIC;
+    for (int i = 0; i < ALMA_NEED_COUNT; i++) s_b.need[i] = 80;
+    nvs_handle_t h;
+    if (nvs_open("alma", NVS_READONLY, &h) != ESP_OK) return;
+    blob_t b;
+    size_t n = sizeof(b);
+    if (nvs_get_blob(h, "pet", &b, &n) == ESP_OK && n == sizeof(b) && b.magic == MAGIC) s_b = b;
+    nvs_close(h);
+}
+
+bool alma_pet_quiet_hours(void) {
+    struct tm t;
+    if (!muse_clock_local(&t)) return false;
+    return t.tm_hour >= NIGHT_START || t.tm_hour < NIGHT_END;
+}
+
+static alma_mood_t mood_of(const blob_t *b) {
+    if (b->sleeping) return ALMA_MOOD_SLEEPY;
+    if (b->need[ALMA_NEED_HEALTH] < 25) return ALMA_MOOD_SICK;
+    if (b->need[ALMA_NEED_HUNGER] < 25) return ALMA_MOOD_HUNGRY;
+    if (b->need[ALMA_NEED_ENERGY] < 20) return ALMA_MOOD_SLEEPY;
+    if (b->need[ALMA_NEED_HAPPY] < 25) return ALMA_MOOD_SAD;
+    bool all_high = true;
+    for (int i = 0; i < ALMA_NEED_COUNT; i++) all_high = all_high && b->need[i] >= 85;
+    return all_high ? ALMA_MOOD_EXCITED : ALMA_MOOD_NORMAL;
+}
+
+static void push_look(void) {
+    if (!alma_set_look) return;
+    blob_t b;
+    taskENTER_CRITICAL(&s_lock);
+    b = s_b;
+    taskEXIT_CRITICAL(&s_lock);
+    int outfit = b.sleeping ? ALMA_OUTFIT_NIGHT : b.outfit;
+    alma_set_look(outfit, (int)mood_of(&b));
+}
+
+void alma_pet_get(alma_pet_view_t *v) {
+    blob_t b;
+    taskENTER_CRITICAL(&s_lock);
+    b = s_b;
+    taskEXIT_CRITICAL(&s_lock);
+    for (int i = 0; i < ALMA_NEED_COUNT; i++) v->need[i] = (uint8_t)(b.need[i] + 0.5f);
+    v->mood = mood_of(&b);
+    v->outfit = (alma_outfit_t)b.outfit;
+    v->sleeping = b.sleeping;
+}
+
+static void touch_state(void) {
+    taskENTER_CRITICAL(&s_lock);
+    s_dirty = true;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+// One minute of life. Gentle numbers: from full, hunger lasts ~8 h awake.
+static void tick_minutes(int minutes) {
+    for (int m = 0; m < minutes; m++) {
+        taskENTER_CRITICAL(&s_lock);
+        blob_t *b = &s_b;
+        bool sl = b->sleeping;
+        b->age_min++;
+        b->need[ALMA_NEED_HUNGER] = clampf(b->need[ALMA_NEED_HUNGER] - (sl ? 0.05f : 0.20f), 0, 100);
+        b->need[ALMA_NEED_HAPPY]  = clampf(b->need[ALMA_NEED_HAPPY]  - (sl ? 0.02f : 0.15f), 0, 100);
+        b->need[ALMA_NEED_ENERGY] = clampf(b->need[ALMA_NEED_ENERGY] + (sl ? 1.0f : -0.10f), 0, 100);
+        float lowest = b->need[ALMA_NEED_HUNGER];
+        for (int i = 1; i < ALMA_NEED_HEALTH; i++) if (b->need[i] < lowest) lowest = b->need[i];
+        // Health slips when neglected, recovers with care. Never below 10: no death, ever.
+        b->need[ALMA_NEED_HEALTH] = clampf(b->need[ALMA_NEED_HEALTH] + (lowest < 15 ? -0.25f : 0.20f), 10, 100);
+        if (sl && b->need[ALMA_NEED_ENERGY] >= 100 && !alma_pet_quiet_hours()) b->sleeping = 0;   // rested, and not night
+        s_dirty = true;
+        s_since_save++;
+        taskEXIT_CRITICAL(&s_lock);
+    }
+    // Night and quiet for 10 minutes: she nods off (any touch or voice wakes her).
+    bool sl;
+    taskENTER_CRITICAL(&s_lock);
+    sl = s_b.sleeping;
+    taskEXIT_CRITICAL(&s_lock);
+    if (!sl && alma_pet_quiet_hours() && muse_state_idle_secs() >= 600.0f) alma_pet_set_sleeping(true);
+    push_look();
+    bool due;
+    taskENTER_CRITICAL(&s_lock);
+    due = s_dirty && s_since_save >= SAVE_EVERY_MIN;
+    taskEXIT_CRITICAL(&s_lock);
+    if (due) save();
+}
+
+static void minute_cb(void *arg) { (void)arg; tick_minutes(1); }
+
+// Every 5 s: talking to Alma is care; talking or touching wakes her.
+static void poll_cb(void *arg) {
+    (void)arg;
+    float secs;
+    muse_mode_t mode = muse_state_mode(&secs);
+    if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
+        s_talk_s += 5;
+        taskENTER_CRITICAL(&s_lock);
+        bool wake = s_b.sleeping;
+        if (s_talk_s >= 30) {   // every 30 s of conversation: a little happiness
+            s_talk_s = 0;
+            s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + 3, 0, 100);
+            s_dirty = true;
+        }
+        taskEXIT_CRITICAL(&s_lock);
+        if (wake) alma_pet_set_sleeping(false);
+    }
+}
+
+void alma_pet_feed(void) {
+    taskENTER_CRITICAL(&s_lock);
+    bool hungry = s_b.need[ALMA_NEED_HUNGER] < 90;
+    s_b.need[ALMA_NEED_HUNGER] = clampf(s_b.need[ALMA_NEED_HUNGER] + 35, 0, 100);
+    if (hungry) s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + 4, 0, 100);
+    s_b.sleeping = 0;
+    taskEXIT_CRITICAL(&s_lock);
+    touch_state();
+    muse_state_make_happy();
+    push_look();
+    save();
+}
+
+void alma_pet_pet(void) {
+    int64_t now = esp_timer_get_time();
+    if (now - s_last_pet_us < 3000000) return;   // one pet per 3 s counts
+    s_last_pet_us = now;
+    taskENTER_CRITICAL(&s_lock);
+    s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + 8, 0, 100);
+    bool wake = s_b.sleeping;
+    taskEXIT_CRITICAL(&s_lock);
+    touch_state();
+    if (wake) alma_pet_set_sleeping(false);
+    push_look();
+}
+
+void alma_pet_set_sleeping(bool sleeping) {
+    taskENTER_CRITICAL(&s_lock);
+    s_b.sleeping = sleeping ? 1 : 0;
+    taskEXIT_CRITICAL(&s_lock);
+    touch_state();
+    push_look();
+    save();
+}
+
+void alma_pet_set_outfit(alma_outfit_t o) {
+    taskENTER_CRITICAL(&s_lock);
+    s_b.outfit = (uint8_t)o;
+    taskEXIT_CRITICAL(&s_lock);
+    touch_state();
+    push_look();
+}
+
+const char *alma_mood_name(alma_mood_t m) {
+    static const char *const n[] = {"normal", "hungry", "sleepy", "sad", "sick", "excited"};
+    return (unsigned)m < sizeof(n) / sizeof(n[0]) ? n[m] : "?";
+}
+const char *alma_need_name(alma_need_t n) {
+    static const char *const s[] = {"Hunger", "Happiness", "Energy", "Health"};
+    return (unsigned)n < ALMA_NEED_COUNT ? s[n] : "?";
+}
+
+bool alma_pet_console(const char *line) {
+    static const char P[] = "alma_pet";
+    if (strncmp(line, P, sizeof(P) - 1) != 0) return false;
+    const char *a = line + sizeof(P) - 1;
+    if (!strcmp(a, "=feed")) alma_pet_feed();
+    else if (!strcmp(a, "=pet")) { s_last_pet_us = 0; alma_pet_pet(); }
+    else if (!strcmp(a, "=sleep")) alma_pet_set_sleeping(true);
+    else if (!strcmp(a, "=wake")) alma_pet_set_sleeping(false);
+    else if (!strncmp(a, "=ff:", 4)) tick_minutes(atoi(a + 4) > 2000 ? 2000 : atoi(a + 4));   // test: fast-forward minutes
+    else if (!strncmp(a, "=outfit:", 8)) alma_pet_set_outfit((alma_outfit_t)atoi(a + 8));
+    else if (!strncmp(a, "=set:", 5)) {   // test: set needs H,P,E,L
+        int h, p, e, l;
+        if (sscanf(a + 5, "%d,%d,%d,%d", &h, &p, &e, &l) != 4) return false;
+        taskENTER_CRITICAL(&s_lock);
+        s_b.need[0] = clampf(h, 0, 100); s_b.need[1] = clampf(p, 0, 100);
+        s_b.need[2] = clampf(e, 0, 100); s_b.need[3] = clampf(l, 10, 100);
+        taskEXIT_CRITICAL(&s_lock);
+        touch_state();
+        push_look();
+        save();
+    } else if (strcmp(a, "?") != 0) return false;
+    alma_pet_view_t v;
+    alma_pet_get(&v);
+    printf("@alma_pet hunger=%d happy=%d energy=%d health=%d mood=%s sleeping=%d outfit=%d quiet=%d age=%u\n",
+           v.need[0], v.need[1], v.need[2], v.need[3], alma_mood_name(v.mood), v.sleeping, v.outfit,
+           alma_pet_quiet_hours(), (unsigned)s_b.age_min);
+    fflush(stdout);
+    return true;
+}
+
+void alma_pet_init(void) {
+    load();
+    const esp_timer_create_args_t m = {.callback = minute_cb, .name = "alma_min"};
+    const esp_timer_create_args_t p = {.callback = poll_cb, .name = "alma_poll"};
+    if (esp_timer_create(&m, &s_min_timer) == ESP_OK) esp_timer_start_periodic(s_min_timer, 60LL * 1000000);
+    if (esp_timer_create(&p, &s_poll_timer) == ESP_OK) esp_timer_start_periodic(s_poll_timer, 5LL * 1000000);
+    push_look();
+    ESP_LOGI(TAG, "loaded: hunger %.0f happy %.0f energy %.0f health %.0f, sleeping %d, age %u min",
+             s_b.need[0], s_b.need[1], s_b.need[2], s_b.need[3], s_b.sleeping, (unsigned)s_b.age_min);
+}

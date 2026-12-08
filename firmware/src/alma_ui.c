@@ -1,0 +1,75 @@
+// Alma's care row at the bottom of the face: [Feed] [4 need bars] [Sleep/Wake]. Gentle colours, no alarms.
+#include "alma_ui.h"
+
+#include "alma_pet.h"
+
+#define BAR_W 26
+#define BAR_H 8
+#define ROW_Y (-10)
+
+static lv_obj_t *s_bar[ALMA_NEED_COUNT];
+static lv_obj_t *s_sleep_lbl;
+
+static void on_feed(lv_event_t *e) { (void)e; alma_pet_feed(); }
+static void on_sleep(lv_event_t *e)
+{
+    (void)e;
+    alma_pet_view_t v;
+    alma_pet_get(&v);
+    alma_pet_set_sleeping(!v.sleeping);
+}
+
+static lv_obj_t *mini_button(lv_obj_t *face, const char *text, lv_align_t al, int x, lv_event_cb_t cb, lv_obj_t **lbl)
+{
+    lv_obj_t *b = lv_button_create(face);
+    lv_obj_set_size(b, 66, 38);
+    lv_obj_align(b, al, x, ROW_Y);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x2A3550), 0);
+    lv_obj_set_style_radius(b, 12, 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+    lv_obj_center(l);
+    if (lbl) *lbl = l;
+    return b;
+}
+
+static void refresh(lv_timer_t *t)
+{
+    (void)t;
+    alma_pet_view_t v;
+    alma_pet_get(&v);
+    for (int i = 0; i < ALMA_NEED_COUNT; i++) {
+        lv_bar_set_value(s_bar[i], v.need[i], LV_ANIM_OFF);
+        uint32_t c = v.need[i] < 25 ? 0xE8A04A : 0x5CC8F0;   // amber when low (gentle), sky blue otherwise
+        lv_obj_set_style_bg_color(s_bar[i], lv_color_hex(c), LV_PART_INDICATOR);
+    }
+    lv_label_set_text(s_sleep_lbl, v.sleeping ? "Wake" : "Sleep");
+}
+
+void alma_ui_build(lv_obj_t *face)
+{
+    mini_button(face, "Feed", LV_ALIGN_BOTTOM_LEFT, 14, on_feed, NULL);
+    mini_button(face, "Sleep", LV_ALIGN_BOTTOM_RIGHT, -14, on_sleep, &s_sleep_lbl);
+    static const char *const letters[] = {"Food", "Joy", "Rest", "Care"};
+    for (int i = 0; i < ALMA_NEED_COUNT; i++) {
+        int x = (i - 1) * (BAR_W + 6) - (BAR_W + 6) / 2;   // centred between the buttons
+        lv_obj_t *b = lv_bar_create(face);
+        lv_obj_set_size(b, BAR_W, BAR_H);
+        lv_obj_align(b, LV_ALIGN_BOTTOM_MID, x, ROW_Y - 14);
+        lv_bar_set_range(b, 0, 100);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x1C2438), LV_PART_MAIN);
+        lv_obj_set_style_radius(b, 4, LV_PART_MAIN);
+        lv_obj_set_style_radius(b, 4, LV_PART_INDICATOR);
+        lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        s_bar[i] = b;
+        lv_obj_t *l = lv_label_create(face);
+        lv_label_set_text(l, letters[i]);
+        lv_obj_set_style_text_font(l, &lv_font_unscii_8, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(0x8A94B0), 0);
+        lv_obj_align_to(l, b, LV_ALIGN_OUT_BOTTOM_MID, 0, 3);
+    }
+    lv_timer_create(refresh, 1000, NULL);
+    refresh(NULL);
+}

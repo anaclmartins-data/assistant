@@ -18,11 +18,13 @@ PROFILE="${ALMA_PROFILE:-waveshare-s3-18}"   # other values are for negative tes
 B=build-alma-${PROFILE#waveshare-}
 NAME="alma-$PROFILE-v$VER"
 
-restore() { git -C "$SDK" checkout -q -- . 2>/dev/null || true; rm -f "$SDK_ESP32/main/alma_update.c" "$SDK_ESP32/main/alma_update.h"; }
+restore() { git -C "$SDK" checkout -q -- . 2>/dev/null || true; rm -f "$SDK_ESP32/main/alma_update.c" "$SDK_ESP32/main/alma_update.h"; rm -rf "$SDK_ESP32/components/muse/avatar"; }
 trap restore EXIT
 [ -z "$(git -C "$SDK" status --porcelain)" ] || { echo "SDK checkout is not clean; refusing to patch" >&2; exit 3; }
 git -C "$SDK" apply "$ALMA_ROOT/firmware/patches/0001-alma-update.patch"
 cp "$ALMA_ROOT"/firmware/src/alma_update.[ch] "$SDK_ESP32/main/"
+# Alma's avatar (drawn by Muse via the SDK avatar tool; the SDK build uses this file in place of the default).
+mkdir -p "$SDK_ESP32/components/muse/avatar" && cp "$ALMA_ROOT/firmware/avatar/muse_pixel.c" "$SDK_ESP32/components/muse/avatar/muse_pixel.c"
 
 . "$IDF_EXPORT" >/dev/null 2>&1
 cd "$SDK_ESP32"

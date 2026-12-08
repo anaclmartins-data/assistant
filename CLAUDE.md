@@ -1,7 +1,6 @@
 # Project Orfeu
 
-Portable, expressive AI companion inspired by Muse Charm. First purpose: teach English to native European
-Portuguese speakers through natural voice conversations. Role for Claude: lead embedded systems and AI engineer.
+Portable, expressive AI companion inspired by Muse Charm. Companion: Alma — Ana's friend and personal assistant first, a Tamagotchi-like companion with needs, mood and growth. Role for Claude: lead embedded systems and AI engineer.
 
 ## Hardware
 - Waveshare ESP32-S3-Touch-AMOLED-1.8 (this unit is the **V2**: CO5300 display + CST820 touch; ESP32-S3R8,
@@ -9,10 +8,14 @@ Portuguese speakers through natural voice conversations. Role for Claude: lead e
 - USB: chip's native USB Serial/JTAG (VID:PID 303a:1001), shows up as `/dev/cu.usbmodemXXXX`.
 - Dev machine: Mac mini (M4, 24 GB). Eventual primary dev interface: iPhone.
 
-## Product vision (eventual)
-Natural bilingual voice conversations; personalised English lessons; grammar and pronunciation feedback;
-persistent memory and progress; animated expressions and personality; touch and movement interaction;
-portable battery operation; wireless firmware updates.
+## Product vision
+Alma, a friend and personal assistant. Animated expressions and personality; touch and movement interaction;
+portable battery operation; wireless firmware updates. Her look reflects the weather where Ana is.
+See `docs/ALMA.md` for Alma's full design, personality, weather outfits, voice and Tamagotchi plan.
+
+First purpose (paused, not cancelled): teach English to native European Portuguese speakers through natural
+voice conversations — personalised lessons, grammar and pronunciation feedback, persistent memory and progress.
+That is Phase 6, deprioritised on 2026-12-08. Do not build tutoring features unless Ana explicitly re-enables them.
 
 ## Technical principles
 - Reuse the official Muse Gadget SDK where possible (pinned submodule `vendor/muse-gadget-sdk`).
@@ -52,11 +55,15 @@ Install tools only with the user's approval.
 
 ## Repo layout
 - `vendor/muse-gadget-sdk/`  pinned upstream SDK (git submodule, do not edit)
-- `docs/`  architecture, findings, recovery, per-phase notes
+- `docs/`  architecture, findings, recovery, per-phase notes, Alma design
+- `prompts/`  Alma prompt and follow-up prompts (avatar, games/growth, proactive, wireless updates)
 - `recovery/`  factory flash image (git-ignored, 16 MB) + checksum
 - `firmware/` (later) our build config / patches on top of the SDK
 
 ## Phase status
 - Phase 1 (research, repo, recovery): done, committed.
 - Phase 2 (toolchain + unmodified build): done. ESP-IDF v6.0.3 in ~/esp/esp-idf-v6; `scripts/build.sh` builds s3-18 (~2 min, 2.3 MB of 4 MB slot).
-- Phase 3 (flash, pair, test): flashed unmodified Muse firmware 2026-12-08; boots, mic self-test OK, BLE advertising for setup. Next: user pairs via Muse app, then tests display/touch/speaker/voice, pt-PT vs English, cost. Scripts: scripts/{build,flash,set-token,monitor,restore-factory}.sh
+- Phase 3 (flash, pair, test): flashed unmodified Muse firmware 2026-12-08; boots, mic self-test OK, BLE advertising for setup. Paired and connected 2026-12-08 09:16, spoken replies working by 09:22. Device went offline 09:44 (lost Wi-Fi, "Set up Wi-Fi" screen), reconnected 10:17 after Wi-Fi re-setup via Bluetooth. Firmware `1.0.0+g69256cc9`, Wi-Fi "Hyperoptic Fibre D903 2.4". Scripts: scripts/{build,flash,set-token,monitor,restore-factory}.sh
+- Repo v0.1.1, commit b5d507a, 2026-12-08.
+- Next: Alma — see `prompts/alma-prompt.md` (permanent avatar, weather outfits, Tamagotchi MVP), then `prompts/alma-followup-prompts.md` (games/growth, proactive, wireless updates), one prompt at a time.
+- Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval.

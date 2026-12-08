@@ -57,6 +57,6 @@ Install tools only with the user's approval.
 - `firmware/` (later) our build config / patches on top of the SDK
 
 ## Phase status
-- Phase 1 (research, repo, recovery): findings written; **waiting for user approval to install tools**.
-- Phase 2 (toolchain + unmodified build): not started.
-- Phase 3 (flash, pair, test display/mic/speaker/touch/voice, pt-PT vs English, cost): not started.
+- Phase 1 (research, repo, recovery): done, committed.
+- Phase 2 (toolchain + unmodified build): done. ESP-IDF v6.0.3 in ~/esp/esp-idf-v6; `scripts/build.sh` builds s3-18 (~2 min, 2.3 MB of 4 MB slot).
+- Phase 3 (flash, pair, test): flashed unmodified Muse firmware 2026-12-08; boots, mic self-test OK, BLE advertising for setup. Next: user pairs via Muse app, then tests display/touch/speaker/voice, pt-PT vs English, cost. Scripts: scripts/{build,flash,set-token,monitor,restore-factory}.sh

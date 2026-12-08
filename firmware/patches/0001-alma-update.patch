@@ -181,6 +181,18 @@ diff --git a/esp32/components/muse/muse_board.h b/esp32/components/muse/muse_boa
 index 0000000..0000000 100644
 --- a/esp32/components/muse/muse_board.h
 +++ b/esp32/components/muse/muse_board.h
+@@ -38,8 +38,8 @@
+ #include "muse_capacitive_touch.h"
+ #include "muse_charge_dark.h"
+ #include "muse_charged.h"
+ #include "muse_state.h"
+-#if CONFIG_MUSE_MOTION_GESTURES
+-#include "muse_motion_core.h"
+-#endif
++/* Alma: unguarded - muse_board_t.motion_enable/read (below) need
++ * muse_motion_sample_t even when the 1.75C gesture machinery is off. */
++#include "muse_motion_core.h"
+ #include "muse_board_win.h"   /* muse_board_t.draw_windows */
 @@ -260,7 +260,9 @@
      void (*wait_buttons)(int timeout_ms);
  #if CONFIG_MUSE_MOTION_GESTURES

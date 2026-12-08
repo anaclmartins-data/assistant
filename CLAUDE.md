@@ -114,7 +114,10 @@ Install tools only with the user's approval.
   previous outfit. Console: `>alma_weather?`, `>alma_weather=refresh`.
 - Handling `firmware/src/alma_handle.[ch]` (Charm parity: reacts to handling): flip to tumble + surprise on plug-in.
   Flip: the QMI8658 IMU at 10 Hz in its own task (the patch wires the SDK's tested `boards/qmi8658_motion.c` into the
-  s3-18 board as `muse_board->motion_enable/read`; the SDK's lift-wake/face-down-quiet machinery stays OFF). Tumble when
+  s3-18 board as `muse_board->motion_enable/read`; the SDK's lift-wake/face-down-quiet machinery stays OFF). The patch
+  also unguards `muse_motion_core.h` and those two pointers in `muse_board.h` — without that, `muse_motion_sample_t`
+  is undefined when the gesture config is off and the build fails (fixed 2026-12-08 after the first flip commit's
+  firmware run failed at the Build step for exactly this). Tumble when
   gravity is along -Y (display top at 6 o'clock), dominant axis, |a| 0.75–1.25 g, sustained ~0.5 s — a shake never
   triggers it. 2.5 s tumble animation in `muse_pixel.c` (`alma_avatar_tumble()`: rolling lean, hops, dizzy X eyes, happy
   landing, +happiness like a pet), 10 s cooldown, cannot refire until righted. Plug-in: AXP2101 VBUS via

@@ -101,7 +101,7 @@ jobs:
           fi
 
       - name: Build
-        run: scripts/build-alma.sh "${{ steps.ver.outputs.version }}"
+        run: bash scripts/build-alma.sh "${{ steps.ver.outputs.version }}"
 
       - name: Check the signing key is the one the boards trust
         if: env.HAVE_KEY == 'true'

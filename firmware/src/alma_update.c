@@ -4,6 +4,7 @@
 #include "alma_update.h"
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +13,9 @@
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -35,6 +38,12 @@ static char s_msg[96] = "";
 static char s_url[256] = "";       // image URL from the last check
 static char s_version[32] = "";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_running;                 // a check task exists (manual or background)
+static esp_timer_handle_t s_bg_timer;  // background check: ~2 min after boot, then daily
+#define BG_FIRST_US  (120LL * 1000000)
+#define BG_PERIOD_US (24LL * 3600 * 1000000)
+#define BG_RETRY_US  (10LL * 60 * 1000000)   // when memory is too tight or a call/update is busy
+#define BG_MIN_INTERNAL_BLOCK (20 * 1024)
 
 static void set_state(alma_upd_state_t st, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void set_state(alma_upd_state_t st, const char *fmt, ...) {
@@ -84,10 +93,15 @@ static esp_err_t on_http(esp_http_client_event_t *e) {
 }
 
 static void check_task(void *arg) {
-    (void)arg;
+    const bool bg = (uintptr_t)arg != 0;   // background: quiet, never shows an error
     const char *running = esp_app_get_description()->version;
     body_t *b = calloc(1, sizeof(*b));
-    if (!b) { set_state(ALMA_UPD_FAILED, "out of memory"); vTaskDelete(NULL); return; }
+    if (!b) {
+        if (bg) set_state(ALMA_UPD_IDLE, "%s", ""); else set_state(ALMA_UPD_FAILED, "out of memory");
+        taskENTER_CRITICAL(&s_lock); s_running = false; taskEXIT_CRITICAL(&s_lock);
+        vTaskDelete(NULL);
+        return;
+    }
     esp_http_client_config_t cfg = {
         .url = MANIFEST,
         .crt_bundle_attach = esp_crt_bundle_attach,
@@ -102,7 +116,8 @@ static void check_task(void *arg) {
     int status = c ? esp_http_client_get_status_code(c) : 0;
     if (c) esp_http_client_cleanup(c);
     if (err != ESP_OK || status != 200) {
-        set_state(ALMA_UPD_FAILED, "no release info (%s, HTTP %d)", esp_err_to_name(err), status);
+        if (bg) set_state(ALMA_UPD_IDLE, "%s", "");   // no news is not an error; try again tomorrow
+        else set_state(ALMA_UPD_FAILED, "no release info (%s, HTTP %d)", esp_err_to_name(err), status);
         goto out;
     }
     cJSON *root = cJSON_Parse(b->buf);
@@ -128,17 +143,44 @@ static void check_task(void *arg) {
     cJSON_Delete(root);
 out:
     free(b);
+    taskENTER_CRITICAL(&s_lock); s_running = false; taskEXIT_CRITICAL(&s_lock);
     vTaskDelete(NULL);
+}
+
+// Starts the check task unless one is running. bg: no "checking..." state, failures stay silent.
+static bool start_check(bool bg) {
+    taskENTER_CRITICAL(&s_lock);
+    bool go = !s_running;
+    if (go) s_running = true;
+    taskEXIT_CRITICAL(&s_lock);
+    if (!go) return false;
+    if (!bg) set_state(ALMA_UPD_CHECKING, "checking...");
+    if (xTaskCreate(check_task, "alma_chk", 6144, (void *)(uintptr_t)bg, 4, NULL) != pdPASS) {
+        taskENTER_CRITICAL(&s_lock); s_running = false; taskEXIT_CRITICAL(&s_lock);
+        if (!bg) set_state(ALMA_UPD_FAILED, "could not start");
+        return false;
+    }
+    return true;
+}
+
+// Timer callback (runs in the esp_timer task: must not block). Re-arms itself.
+static void bg_timer_cb(void *arg) {
+    (void)arg;
+    alma_upd_state_t st = alma_update_state(NULL, 0);
+    bool skip = busy() || st == ALMA_UPD_AVAILABLE   // already known / working
+             || heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < BG_MIN_INTERNAL_BLOCK;
+    int64_t next = BG_PERIOD_US;
+    if (skip) {
+        next = st == ALMA_UPD_AVAILABLE ? BG_PERIOD_US : BG_RETRY_US;
+    } else if (!start_check(true)) {
+        next = BG_RETRY_US;
+    }
+    esp_timer_start_once(s_bg_timer, next);
 }
 
 bool alma_update_check(void) {
     if (busy()) return false;
-    set_state(ALMA_UPD_CHECKING, "checking...");
-    if (xTaskCreate(check_task, "alma_chk", 6144, NULL, 4, NULL) != pdPASS) {
-        set_state(ALMA_UPD_FAILED, "could not start");
-        return false;
-    }
-    return true;
+    return start_check(false);
 }
 
 static void on_ota(const ota_event_t *ev, void *user) {
@@ -192,5 +234,7 @@ void alma_update_init(void) {
     ESP_LOGE(TAG, "ALMA_TEST_CRASH build: aborting on purpose");
     abort();
 #endif
+    const esp_timer_create_args_t ta = { .callback = bg_timer_cb, .name = "alma_bg_chk" };
+    if (esp_timer_create(&ta, &s_bg_timer) == ESP_OK) esp_timer_start_once(s_bg_timer, BG_FIRST_US);
     ESP_LOGI(TAG, "ready: version %s, board %s, releases %s", esp_app_get_description()->version, BOARD_ID, RELEASES);
 }

@@ -1,5 +1,5 @@
 diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
-index b5a9d44..83c4aa8 100644
+index b5a9d44..d1819d6 100644
 --- a/esp32/components/muse/muse_settings_ui.c
 +++ b/esp32/components/muse/muse_settings_ui.c
 @@ -2414,6 +2414,21 @@ static void build_pass_lock_page(lv_obj_t *tile)
@@ -45,8 +45,18 @@ index b5a9d44..83c4aa8 100644
      /* The tap counter goes back to the hint once the taps stop. */
      if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
          s_fw_taps = 0;
+@@ -3683,7 +3705,8 @@ static void tick_home(void)
+         }
+     }
+ #endif
+-    set_text(s_home_about, esp_app_get_description()->version);
++    /* Alma: a newer release is on offer (background check, alma_update.c). */
++    set_text(s_home_about, alma_update_state(NULL, 0) == ALMA_UPD_AVAILABLE ? "Update" : esp_app_get_description()->version);
+     if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
+         set_text(s_about, w.ip);
+     } else {
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..a101071 100644
+index 8ea7608..6d74498 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
 @@ -38,6 +38,7 @@ set(GADGET_SRCS
@@ -70,7 +80,7 @@ index 8ea7608..a101071 100644
  if(control_component)
      target_compile_definitions(${COMPONENT_LIB} PRIVATE
 diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
-index 1b75bc0..4ff3d97 100644
+index 1b75bc0..9af01df 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
 @@ -48,6 +48,7 @@
@@ -90,7 +100,7 @@ index 1b75bc0..4ff3d97 100644
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..8ba37ec 100644
+index 3687f5d..ead355a 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
 @@ -18,6 +18,7 @@

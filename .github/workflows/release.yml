@@ -1,12 +1,26 @@
 name: firmware
+
+# - push to main:      build only (throwaway key if no secret), proves the firmware compiles. Nothing is published.
+# - tag push v*:       build, sign with the real key and publish that tag's release.
+# - "Run workflow":    from the Actions tab / GitHub mobile. Optional version (X.Y.Z); blank = next patch number.
+#                      Builds, signs, tags and publishes. Needs the ALMA_SIGNING_KEY repository secret.
 on:
   push:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version X.Y.Z (blank = next patch after the latest release)"
+        required: false
+        type: string
 
 permissions:
-  contents: write   # create releases
+  contents: write   # create releases and tags
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   IDF_VERSION: v6.0.3
@@ -14,10 +28,45 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HAVE_KEY: ${{ secrets.ALMA_SIGNING_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Decide version and whether to publish
+        id: ver
+        run: |
+          set -euo pipefail
+          publish=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"; publish=true
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${{ inputs.version }}"; publish=true
+            if [ -z "$V" ]; then
+              last=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+              if [ -z "$last" ]; then V="0.1.0"; else
+                IFS=. read -r a b c <<< "${last#v}"; V="$a.$b.$((c+1))"
+              fi
+            fi
+          else
+            V="0.0.0"
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z, got '$V'"; exit 1; }
+          if [ "$publish" = true ]; then
+            [ "$HAVE_KEY" = true ] || { echo "::error::repository secret ALMA_SIGNING_KEY is not set, cannot publish a signed release"; exit 1; }
+            # Boards only accept a NEWER version, so never publish one that is not above the latest release.
+            last=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+            if [ -n "$last" ] && [ "$GITHUB_REF" != "refs/tags/v$V" ]; then
+              top=$(printf '%s\n%s\n' "${last#v}" "$V" | sort -V | tail -1)
+              { [ "$top" = "$V" ] && [ "${last#v}" != "$V" ]; } || { echo "::error::$V is not newer than the latest release $last"; exit 1; }
+            fi
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Building $V (publish=$publish)"
 
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build dfu-util python3-venv libusb-1.0-0
@@ -43,32 +92,25 @@ jobs:
           KEY: ${{ secrets.ALMA_SIGNING_KEY }}
         run: |
           mkdir -p ~/.alma
-          if [ -n "$KEY" ]; then
+          if [ "$HAVE_KEY" = true ]; then
             umask 077; printf '%s\n' "$KEY" > ~/.alma/signing_key.pem
-            echo "SIGNED_WITH_REAL_KEY=1" >> "$GITHUB_ENV"
           else
-            # No secret (e.g. a fork): a throwaway key, only to prove the build compiles. Never released.
+            # No secret (a fork, or not set up yet): a throwaway key, only to prove the build compiles. Never released.
             . ~/esp/esp-idf-v6/export.sh >/dev/null
             espsecure generate-signing-key --version 2 --scheme rsa3072 ~/.alma/signing_key.pem
           fi
 
-      - name: Version
-        id: ver
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0"; fi
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-
       - name: Build
         run: scripts/build-alma.sh "${{ steps.ver.outputs.version }}"
 
-      - name: Check signing key matches the one the boards trust
-        if: env.SIGNED_WITH_REAL_KEY == '1'
+      - name: Check the signing key is the one the boards trust
+        if: env.HAVE_KEY == 'true'
         run: |
           . ~/esp/esp-idf-v6/export.sh >/dev/null
           espsecure signature-info-v2 dist/*.bin | tee sig.txt
           got=$(grep "Public key digest for block 0" sig.txt | sed 's/.*: //' | tr -d ' ')
           want=$(tr -d '[:space:]' < firmware/trusted-key.digest)
-          [ "$got" = "$want" ] || { echo "image is signed with the wrong key"; exit 1; }
+          [ "$got" = "$want" ] || { echo "::error::image is signed with the wrong key"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -76,9 +118,14 @@ jobs:
           path: dist/
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNED_WITH_REAL_KEY == '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.ver.outputs.publish == 'true'
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.bin dist/manifest.json dist/SHA256SUMS \
-            --title "Alma $GITHUB_REF_NAME" --generate-notes --latest
+          set -euo pipefail
+          tag="v${{ steps.ver.outputs.version }}"
+          files=(dist/*.bin dist/manifest.json dist/SHA256SUMS)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Alma $tag" --generate-notes --latest
+          fi

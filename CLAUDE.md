@@ -81,6 +81,12 @@ Install tools only with the user's approval.
   Losing the key means boards can only be updated by USB.
 - Build: `scripts/build-alma.sh X.Y.Z [--crash]` -> `dist/` (bin, manifest.json, SHA256SUMS). `ALMA_PROFILE=...` builds
   another board's image (negative tests only). Flash by USB: see docs/RECOVERY.md.
+- Background check: ~2 min after boot, then every 24 h, the board quietly looks for a newer release (skips when memory is
+  tight; failures stay silent). If one exists, Settings shows "Update" in place of the version and About offers
+  "Install update". It never installs by itself. Verified 2026-12-08: found 0.1.5 at +119 s after a reboot, unprompted.
+- Releasing from a phone: GitHub app > Actions > "firmware" > Run workflow (blank version = next patch). It signs, tags and
+  publishes, refuses a version not above the latest release, and needs the `ALMA_SIGNING_KEY` secret. Push to main only
+  builds (throwaway key). Not yet run for real because the secret is not set.
 - Health check: a new image is kept only when it reaches Muse's authenticated control connection within 5 minutes
   (SDK `ota_verify_task`); otherwise, or if it crashes, the bootloader reverts to the previous slot.
 - Tested 2026-12-08 on the real board: 0.1.0 -> 0.1.1 -> 0.1.2 over Wi-Fi (Wi-Fi, pairing and the Muse session kept);

@@ -1,0 +1,3 @@
+# Orfeu overlay, loaded after the SDK's board defaults. Keep changes minimal and documented.
+# Live voice calls with Muse: tap talk button = start call, tap again = hang up (spoken replies).
+CONFIG_MUSE_REALTIME_VOICE=y

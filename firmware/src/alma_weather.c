@@ -1,0 +1,202 @@
+// Alma weather -> outfit. See alma_weather.h for the mapping and the API.
+// Fetch runs in its own low-priority task, never on the voice path: a slow
+// or failed fetch only means the outfit stays as it was.
+#include "alma_weather.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef ALMA_WEATHER_HOST_TEST
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
+#define WEATHER_URL "https://api.open-meteo.com/v1/forecast?latitude=51.5&longitude=-0.12&current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%2FLondon"
+#define BODY_MAX 2048
+
+#ifndef ALMA_WEATHER_HOST_TEST
+static const char *TAG = "alma.weather";
+#endif
+
+/* ---------------------------------------------------------------------------
+ * Pure logic: mapping + tiny hand parser (no JSON library).
+ * ------------------------------------------------------------------------- */
+
+static bool is_snow_code(int code)
+{
+    return code == 71 || code == 73 || code == 75 || code == 77 || code == 85 || code == 86;
+}
+
+static bool is_rain_code(int code)
+{
+    return code == 51 || code == 53 || code == 55 || code == 61 || code == 63 || code == 65
+        || code == 80 || code == 81 || code == 82 || code == 95;
+}
+
+alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool is_night)
+{
+    if (is_snow_code(code)) return ALMA_OUTFIT_SNOW;
+    if (is_rain_code(code)) return ALMA_OUTFIT_RAIN;
+    if (temp_c <= 10.0f) return ALMA_OUTFIT_COLD;
+    if (temp_c >= 25.0f && (code == 0 || code == 1)) return ALMA_OUTFIT_SUN;
+    if (wind_kmh >= 30.0f) return ALMA_OUTFIT_WIND;
+    if (is_night) return ALMA_OUTFIT_NIGHT;
+    return ALMA_OUTFIT_NONE;
+}
+
+/* Find "key":<number> in the JSON and read the number. The Open-Meteo
+ * "current" object has each key exactly once. */
+static bool find_number(const char *json, const char *key, double *out)
+{
+    if (!json || !key || !out) return false;
+    char pat[32];
+    if (snprintf(pat, sizeof(pat), "\"%s\":", key) < 0) return false;
+    const char *p = strstr(json, pat);
+    if (!p) return false;
+    char *end = NULL;
+    double v = strtod(p + strlen(pat), &end);
+    if (end == p + strlen(pat)) return false;
+    *out = v;
+    return true;
+}
+
+bool alma_weather_parse(const char *json, float *temp_c, int *code, float *wind_kmh)
+{
+    double t = 0, w = 0, c = 0;
+    if (!find_number(json, "temperature_2m", &t)) return false;
+    if (!find_number(json, "weather_code", &c)) return false;
+    if (!find_number(json, "wind_speed_10m", &w)) return false;
+    if (temp_c) *temp_c = (float)t;
+    if (code) *code = (int)c;
+    if (wind_kmh) *wind_kmh = (float)w;
+    return true;
+}
+
+#ifndef ALMA_WEATHER_HOST_TEST
+/* ---------------------------------------------------------------------------
+ * ESP-IDF fetch: every 30 min, first run ~60 s after boot.
+ * ------------------------------------------------------------------------- */
+
+typedef struct { char buf[BODY_MAX]; size_t len; } body_t;
+
+static bool s_running;
+static esp_timer_handle_t s_timer;
+static char s_last[96] = "not fetched yet";
+
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data && e->data_len > 0) {
+        body_t *b = e->user_data;
+        size_t n = (size_t)e->data_len;
+        if (b->len + n < sizeof(b->buf)) { memcpy(b->buf + b->len, e->data, n); b->len += n; b->buf[b->len] = 0; }
+    }
+    return ESP_OK;
+}
+
+static void fetch_task(void *arg)
+{
+    (void)arg;
+    body_t *b = calloc(1, sizeof(*b));
+    if (!b) {
+        ESP_LOGW(TAG, "out of memory, keeping previous outfit");
+        s_running = false;
+        vTaskDelete(NULL);
+        return;
+    }
+    esp_http_client_config_t cfg = {
+        .url = WEATHER_URL,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .event_handler = on_http,
+        .user_data = b,
+        .timeout_ms = 15000,
+        .buffer_size_tx = 2048,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    esp_err_t err = c ? esp_http_client_perform(c) : ESP_FAIL;
+    int status = c ? esp_http_client_get_status_code(c) : 0;
+    if (c) esp_http_client_cleanup(c);
+    if (err != ESP_OK || status != 200) {
+        /* Wi-Fi down, DNS down, API down: keep the previous outfit, try again in 30 min. */
+        ESP_LOGW(TAG, "fetch failed (%s, HTTP %d), keeping previous outfit", esp_err_to_name(err), status);
+        snprintf(s_last, sizeof(s_last), "fetch failed, HTTP %d", status);
+        goto out;
+    }
+    float temp = 0, wind = 0;
+    int code = 0;
+    if (!alma_weather_parse(b->buf, &temp, &code, &wind)) {
+        ESP_LOGW(TAG, "could not parse weather reply, keeping previous outfit");
+        snprintf(s_last, sizeof(s_last), "parse failed");
+        goto out;
+    }
+    alma_pet_view_t v;
+    alma_pet_get(&v);
+    if (v.sleeping) {
+        /* Sleeping already forces the night outfit in alma_pet.c. */
+        snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f (sleeping, night kept)", temp, code, wind);
+        goto out;
+    }
+    alma_outfit_t outfit = alma_weather_outfit(temp, code, wind, alma_pet_quiet_hours());
+    snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f -> outfit %d", temp, code, wind, (int)outfit);
+    if (outfit != v.outfit) {
+        ESP_LOGI(TAG, "%s", s_last);
+        alma_pet_set_outfit(outfit);   /* only on a real change */
+    }
+out:
+    free(b);
+    s_running = false;
+    vTaskDelete(NULL);
+}
+
+bool alma_weather_refresh(void)
+{
+    if (s_running) return false;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 20 * 1024) return false;
+    s_running = true;
+    if (xTaskCreate(fetch_task, "alma_wx", 6144, NULL, 4, NULL) != pdPASS) {
+        s_running = false;
+        return false;
+    }
+    return true;
+}
+
+static void timer_cb(void *arg)
+{
+    (void)arg;
+    alma_weather_refresh();   /* no-op if one is already running */
+}
+
+void alma_weather_init(void)
+{
+    const esp_timer_create_args_t ta = { .callback = timer_cb, .name = "alma_wx" };
+    if (esp_timer_create(&ta, &s_timer) == ESP_OK) {
+        esp_timer_start_periodic(s_timer, 30LL * 60 * 1000000);
+    }
+    /* First fetch shortly after boot, once Wi-Fi has had a chance to come up. */
+    esp_timer_handle_t first = NULL;
+    const esp_timer_create_args_t fa = { .callback = timer_cb, .name = "alma_wx1" };
+    if (esp_timer_create(&fa, &first) == ESP_OK) esp_timer_start_once(first, 60LL * 1000000);
+    ESP_LOGI(TAG, "ready: Open-Meteo London, every 30 min");
+}
+
+bool alma_weather_console(const char *line)
+{
+    static const char P[] = "alma_weather";
+    if (strncmp(line, P, sizeof(P) - 1) != 0) return false;
+    const char *a = line + sizeof(P) - 1;
+    bool ok = true;
+    if (!strcmp(a, "=refresh")) ok = alma_weather_refresh();
+    else if (strcmp(a, "?") != 0) return false;
+    alma_pet_view_t v;
+    alma_pet_get(&v);
+    printf("@alma_weather %s started=%s outfit=%d last=%s\n", ok ? "ok" : "busy",
+           ok ? "yes" : "no", (int)v.outfit, s_last);
+    fflush(stdout);
+    return true;
+}
+#endif /* ALMA_WEATHER_HOST_TEST */

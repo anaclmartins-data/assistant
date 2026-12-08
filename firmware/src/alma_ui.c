@@ -1,16 +1,27 @@
 // Alma's care row at the bottom of the face: [Feed] [4 need bars] [Sleep/Wake]. Gentle colours, no alarms.
+//
+// Why the buttons were untouchable (fixed here, see FIX-NOTES.md):
+// alma_ui_build() used to run in build_screen() BEFORE build_answer(), so the
+// answer/bubble layer was created on top of the care row and swallowed the
+// taps. The patch now calls alma_ui_build() AFTER build_answer(), and the
+// buttons are also moved to the foreground here and made much bigger
+// (96x52, was 66x38). Even so, a button is a small target on a 368x448
+// screen, so the same actions are also available as taps on Alma herself
+// (alma_ui_tap, below): they do not depend on the buttons at all.
 #include "alma_ui.h"
 
 #include <stdio.h>
 
 #include "alma_pet.h"
+#include "esp_timer.h"
 
 #define BAR_W 26
 #define BAR_H 8
-#define ROW_Y (-10)
+#define ROW_Y (-8)
 
 static lv_obj_t *s_bar[ALMA_NEED_COUNT];
 static lv_obj_t *s_sleep_lbl, *s_info_lbl;
+static lv_obj_t *s_feed_btn, *s_sleep_btn;
 
 static void on_feed(lv_event_t *e) { (void)e; alma_pet_feed(); }
 static void on_sleep(lv_event_t *e)
@@ -24,17 +35,54 @@ static void on_sleep(lv_event_t *e)
 static lv_obj_t *mini_button(lv_obj_t *face, const char *text, lv_align_t al, int x, lv_event_cb_t cb, lv_obj_t **lbl)
 {
     lv_obj_t *b = lv_button_create(face);
-    lv_obj_set_size(b, 66, 38);
+    lv_obj_set_size(b, 96, 52);   /* was 66x38: too small to hit reliably */
     lv_obj_align(b, al, x, ROW_Y);
     lv_obj_set_style_bg_color(b, lv_color_hex(0x2A3550), 0);
     lv_obj_set_style_radius(b, 12, 0);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_move_foreground(b);    /* sit above anything already on the face */
     lv_obj_t *l = lv_label_create(b);
     lv_label_set_text(l, text);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
     lv_obj_center(l);
     if (lbl) *lbl = l;
     return b;
+}
+
+/*
+ * Taps on Alma herself, counted from the face canvas click handler.
+ * A tap burst is taps less than 600 ms apart; a gap over 600 ms starts
+ * a new burst. The first tap pets immediately (the old behaviour), so a
+ * single tap never feels dead; the second tap in the burst also feeds,
+ * and the third also toggles sleep. Petting is harmless (+happiness, and
+ * alma_pet_pet() itself throttles to one counted pet per 3 s), so the
+ * extra pet on a double/triple tap costs nothing.
+ *
+ *   1 tap  -> pet Alma
+ *   2 taps -> pet + feed Alma (hunger +35)
+ *   3 taps -> pet + feed + sleep/wake toggle
+ * A fourth tap starts a new burst (pet again).
+ */
+void alma_ui_tap(void)
+{
+    static int64_t s_last_tap_us;
+    static int s_tap_count;
+    int64_t now = esp_timer_get_time();
+    if (now - s_last_tap_us > 600000) s_tap_count = 0;
+    s_last_tap_us = now;
+    s_tap_count++;
+    if (s_tap_count == 1) {
+        alma_pet_pet();
+        return;
+    }
+    if (s_tap_count == 2) {
+        alma_pet_feed();
+        return;
+    }
+    alma_pet_view_t v;
+    alma_pet_get(&v);
+    alma_pet_set_sleeping(!v.sleeping);
+    s_tap_count = 0;
 }
 
 static void refresh(lv_timer_t *t)
@@ -65,8 +113,12 @@ static void refresh(lv_timer_t *t)
 
 void alma_ui_build(lv_obj_t *face)
 {
-    mini_button(face, "Feed", LV_ALIGN_BOTTOM_LEFT, 14, on_feed, NULL);
-    mini_button(face, "Sleep", LV_ALIGN_BOTTOM_RIGHT, -14, on_sleep, &s_sleep_lbl);
+    s_feed_btn = mini_button(face, "Feed", LV_ALIGN_BOTTOM_LEFT, 10, on_feed, NULL);
+    s_sleep_btn = mini_button(face, "Sleep", LV_ALIGN_BOTTOM_RIGHT, -10, on_sleep, &s_sleep_lbl);
+    /* Buttons must stay above the answer layer even if the build order
+     * changes again later: foreground them once more at the end. */
+    lv_obj_move_foreground(s_feed_btn);
+    lv_obj_move_foreground(s_sleep_btn);
     static const char *const letters[] = {"Food", "Joy", "Rest", "Care"};
     for (int i = 0; i < ALMA_NEED_COUNT; i++) {
         int x = (i - 1) * (BAR_W + 6) - (BAR_W + 6) / 2;   // centred between the buttons

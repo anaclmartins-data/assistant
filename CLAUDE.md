@@ -106,8 +106,12 @@ Install tools only with the user's approval.
 - Pet core `firmware/src/alma_pet.[ch]`: 4 needs (hunger, happiness, energy, health) saved in NVS namespace "alma" every 5 min and on
   every care action. Decay only counts powered-on minutes, so nothing decays while unplugged. Health never below 10 (no death).
   Growth stage from powered minutes: baby <1 day, child <7, teen <21, adult. Quiet hours 22:00-07:00 (phone-synced clock).
-- UI `firmware/src/alma_ui.[ch]`: Feed / Sleep buttons, four need bars, stage + gentle alert line at the bottom of the face;
-  tapping Alma pets her. Hooks live in `firmware/patches/0001-alma-update.patch` (muse_ui.c, muse_glue.c, console, CMake).
+- UI `firmware/src/alma_ui.[ch]`: Feed / Sleep buttons (now 96x52, built AFTER the answer layer so they sit on top),
+  four need bars, stage + gentle alert line at the bottom of the face; tapping Alma pets her, double-tap feeds her,
+  triple-tap toggles sleep (see `alma_ui_tap()`). Hooks live in `firmware/patches/0001-alma-update.patch` (muse_ui.c, muse_glue.c, console, CMake).
+- Weather `firmware/src/alma_weather.[ch]`: free Open-Meteo fetch for London every 30 min (no key), hand-parsed, mapped to
+  outfits (snow > rain > cold <=10C > sun >=25C clear > wind >=30 km/h > night 22:00-07:00 > none); failures keep the
+  previous outfit. Console: `>alma_weather?`, `>alma_weather=refresh`.
 - Console tests: `>alma_pet?`, `>alma_pet=feed|pet|sleep|wake|ff:MIN|set:H,P,E,L|outfit:N`.
-- Not done yet: weather -> outfit automation (needs a weather source: Muse agent can tell the board, or a phone-side feed),
-  games (fidget spinner etc.), accessories-with-use, evening wind-down dimming. Screen appearance of outfits not yet reviewed by Ana.
+- Not done yet: games (fidget spinner etc.), accessories-with-use, evening wind-down dimming.
+  Screen appearance of outfits not yet reviewed by Ana.

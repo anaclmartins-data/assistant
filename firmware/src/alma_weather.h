@@ -1,0 +1,25 @@
+// Alma weather -> outfit. Free Open-Meteo API, no key, no account, no paid
+// service: https://api.open-meteo.com/v1/forecast?latitude=51.5&longitude=-0.12
+// &current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%2FLondon
+// Fetched every 30 minutes when Wi-Fi is up. Any failure keeps the previous
+// outfit; nothing here ever blocks voice. Mapping (first match wins):
+//   snow codes 71,73,75,77,85,86            -> snow
+//   rain codes 51,53,55,61,63,65,80,81,82,95 -> rain
+//   temperature <= 10 C                      -> cold
+//   temperature >= 25 C and code 0/1         -> sun
+//   wind >= 30 km/h                          -> wind
+//   quiet hours 22:00-07:00                  -> night
+//   otherwise                                -> none
+// Sleeping already forces the night outfit in alma_pet.c, so the weather
+// task does not change the outfit while she sleeps.
+// The mapping + parser are pure C (no ESP-IDF) so they can be host-tested:
+// compile with -DALMA_WEATHER_HOST_TEST.
+#pragma once
+#include <stdbool.h>
+#include "alma_pet.h"
+
+alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool is_night);
+bool alma_weather_parse(const char *json, float *temp_c, int *code, float *wind_kmh);
+void alma_weather_init(void);        // first fetch ~60 s after boot, then every 30 min
+bool alma_weather_refresh(void);     // manual fetch; false if one is already running
+bool alma_weather_console(const char *line);  // >alma_weather? | =refresh

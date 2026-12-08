@@ -86,7 +86,8 @@ Install tools only with the user's approval.
   "Install update". It never installs by itself. Verified 2026-12-08: found 0.1.5 at +119 s after a reboot, unprompted.
 - Releasing from a phone: GitHub app > Actions > "firmware" > Run workflow (blank version = next patch). It signs, tags and
   publishes, refuses a version not above the latest release, and needs the `ALMA_SIGNING_KEY` secret. Push to main only
-  builds (throwaway key). Not yet run for real because the secret is not set.
+  builds (throwaway key). RUN FOR REAL 2026-12-08: v0.1.6 built, signed (trusted key digest verified) and published by
+  Actions with no Mac involvement; the board then updated to it over Wi-Fi and validated against Muse.
 - Health check: a new image is kept only when it reaches Muse's authenticated control connection within 5 minutes
   (SDK `ota_verify_task`); otherwise, or if it crashes, the bootloader reverts to the previous slot.
 - Tested 2026-12-08 on the real board: 0.1.0 -> 0.1.1 -> 0.1.2 over Wi-Fi (Wi-Fi, pairing and the Muse session kept);

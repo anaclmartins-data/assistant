@@ -1,0 +1,11 @@
+# local only: secrets, builds and the factory flash image (16 MB, personal to this board)
+recovery/*.bin
+build/
+*.log
+.env
+*.token
+secrets.*
+sdkconfig
+sdkconfig.old
+managed_components/
+.DS_Store

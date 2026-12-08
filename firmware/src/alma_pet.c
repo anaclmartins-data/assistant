@@ -251,6 +251,7 @@ bool alma_pet_console(const char *line) {
 }
 
 void alma_pet_init(void) {
+    nvs_flash_init();   // idempotent; we may run before the SDK's own init
     load();
     const esp_timer_create_args_t m = {.callback = minute_cb, .name = "alma_min"};
     const esp_timer_create_args_t p = {.callback = poll_cb, .name = "alma_poll"};

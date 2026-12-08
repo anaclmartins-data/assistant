@@ -111,7 +111,11 @@ Install tools only with the user's approval.
   triple-tap toggles sleep (see `alma_ui_tap()`). Hooks live in `firmware/patches/0001-alma-update.patch` (muse_ui.c, muse_glue.c, console, CMake).
 - Weather `firmware/src/alma_weather.[ch]`: free Open-Meteo fetch for London every 30 min (no key), hand-parsed, mapped to
   outfits (snow > rain > cold <=10C > sun >=25C clear > wind >=30 km/h > night 22:00-07:00 > none); failures keep the
-  previous outfit. Console: `>alma_weather?`, `>alma_weather=refresh`.
+  previous outfit. Console: `>alma_weather?`, `>alma_weather=refresh`. The last fetch result is now recorded for
+  diagnostics (`alma_weather_last()`: string + age in seconds) — including the two paths that used to fail silently
+  (low heap, task-create failure), which now write "fetch skipped: ..." instead of leaving "not fetched yet" for ever.
+  That silent failure is what kept Alma in her normal outfit in 9 C weather on 0.2.5: the fetch never ran and nothing
+  said so except the USB console.
 - Handling `firmware/src/alma_handle.[ch]` (Charm parity: reacts to handling): flip to tumble + surprise on plug-in.
   Flip: the QMI8658 IMU at 10 Hz in its own task (the patch wires the SDK's tested `boards/qmi8658_motion.c` into the
   s3-18 board as `muse_board->motion_enable/read`; the SDK's lift-wake/face-down-quiet machinery stays OFF). The patch
@@ -125,6 +129,21 @@ Install tools only with the user's approval.
   sparkles). No battery fitted, so plug-in IS boot: the surprise also plays once ~3 s after boot. Never repeats while
   USB stays in, never blocks boot or OTA. Console: `>alma_handle?`, `>alma_handle=tumble|plug|probe` (`=probe` prints the
   raw accel — check the axis sign on the real board first; see `docs/alma-handle-test-notes.md`).
+- Remote diagnostics + remote console (no Mac Mini needed for debugging): `firmware/control/alma_control/`
+  (component) + `firmware/src/alma_diag.[ch]` (pure allow-list + status formatting, host-tested). Uses the SDK's
+  supported product-control hook (`esp32/docs/product-integration.md`): `build-alma.sh` selects it with
+  `-DPRODUCT_CONTROL_COMPONENT=alma_control` and the matching HEADER/IMPL, and the SDK then advertises two commands
+  in link.register (so they appear in device.describe) and dispatches them in noise_control.cpp:
+  `alma.status` (no params: version, uptime, Wi-Fi SSID/RSSI, heap free/largest, needs, mood, sleeping, stage/age,
+  outfit, weather last-fetch string + age, update state) and `alma.console` (required param `line`: one allow-listed
+  console line — `alma_pet?`, `alma_pet=feed|pet|sleep|wake|outfit:0-6`, `alma_weather?|=refresh`,
+  `alma_update?|=check|=install` — reusing the existing `alma_*_console()` handlers; anything else is refused,
+  one accepted line per 2 s). On-screen fallback: the face now shows a small diagnostics line above the info line
+  (`outfit | last weather fetch`, e.g. `cold | 9.1C code 3 wind 7 -> outfit 3`), refreshed every 5 s. Host tests:
+  `tests/alma_diag_test.c` (allow-list, names, status text — 39 checks) and the SDK product-hooks harness pattern
+  (`check_hooks.py`, not committed — it needs the SDK tree; it proves alma.status/alma.console register exactly
+  once and dispatch correctly). What still needs the Mac Mini: USB recovery for a device that will not boot at all
+  (bootloader/partition damage); everything else — build, release, OTA, debugging — is now phone/cloud only.
 - Console tests: `>alma_pet?`, `>alma_pet=feed|pet|sleep|wake|ff:MIN|set:H,P,E,L|outfit:N`.
 - Not done yet: games (fidget spinner etc.), accessories-with-use, evening wind-down dimming.
   Screen appearance of outfits not yet reviewed by Ana.

@@ -12,7 +12,9 @@
 
 #include <stdio.h>
 
+#include "alma_diag.h"
 #include "alma_pet.h"
+#include "alma_weather.h"
 #include "esp_timer.h"
 
 #define BAR_W 26
@@ -20,7 +22,7 @@
 #define ROW_Y (-8)
 
 static lv_obj_t *s_bar[ALMA_NEED_COUNT];
-static lv_obj_t *s_sleep_lbl, *s_info_lbl;
+static lv_obj_t *s_sleep_lbl, *s_info_lbl, *s_diag_lbl;
 static lv_obj_t *s_feed_btn, *s_sleep_btn;
 
 static void on_feed(lv_event_t *e) { (void)e; alma_pet_feed(); }
@@ -109,6 +111,19 @@ static void refresh(lv_timer_t *t)
     char buf[48];
     snprintf(buf, sizeof(buf), "%s  -  %s", alma_stage_name(v.stage), msg[0] ? msg : "all good");
     lv_label_set_text(s_info_lbl, buf);
+    /* Diagnostics line, refreshed every 5 s (not every second: the weather
+     * string only changes when a fetch finishes). Outfit + last fetch, so
+     * Ana can see on the device itself why Alma is — or isn't — dressed
+     * for the weather, with no console at all. */
+    static int s_diag_tick;
+    if (s_diag_lbl && (++s_diag_tick % 5) == 0) {
+        char wl[96];
+        int64_t age_s = -1;
+        alma_weather_last(wl, sizeof(wl), &age_s);
+        char dbuf[48];   // short on purpose: the 368 px screen fits ~44 tiny chars
+        snprintf(dbuf, sizeof(dbuf), "%s | %.36s", alma_diag_outfit_name((int)v.outfit), wl);
+        lv_label_set_text(s_diag_lbl, dbuf);
+    }
 }
 
 void alma_ui_build(lv_obj_t *face)
@@ -141,6 +156,13 @@ void alma_ui_build(lv_obj_t *face)
     lv_obj_set_style_text_font(s_info_lbl, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_info_lbl, lv_color_hex(0xA8B4D0), 0);
     lv_obj_align(s_info_lbl, LV_ALIGN_BOTTOM_MID, 0, ROW_Y - 44);
+    /* Diagnostics line above the info line: outfit + last weather fetch.
+     * Small dim font; it is information, not an alert. */
+    s_diag_lbl = lv_label_create(face);
+    lv_obj_set_style_text_font(s_diag_lbl, &lv_font_unscii_8, 0);
+    lv_obj_set_style_text_color(s_diag_lbl, lv_color_hex(0x8A94B0), 0);
+    lv_label_set_text(s_diag_lbl, "none | not fetched yet");
+    lv_obj_align(s_diag_lbl, LV_ALIGN_BOTTOM_MID, 0, ROW_Y - 62);
     lv_timer_create(refresh, 1000, NULL);
     refresh(NULL);
 }

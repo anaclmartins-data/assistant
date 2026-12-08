@@ -1,0 +1,70 @@
+// Alma remote diagnostics + remote console: pure logic, no ESP-IDF, so it
+// can be host-tested (compile with gcc, no -D needed).
+//
+// Why this exists: the weather fetch (and every other Alma behaviour) used to
+// be debuggable only over the Mac Mini's USB serial console. The Muse cloud
+// tunnel cannot reach that console, so a silent on-device failure (like the
+// weather fetch failing and Alma staying in her normal outfit in 9 C weather)
+// was invisible from here. The remote commands live in
+// firmware/control/alma_control/ (the SDK's supported product-control hook);
+// this file is the allow-list and the status formatting they use.
+//
+// Safety: alma.console only accepts the exact lines listed in
+// alma_diag_parse(). There is no shell, no arbitrary code, no free-form
+// command: anything not on the list is refused. The remote side also
+// rate-limits accepted console lines (2 s apart).
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "alma_pet.h"
+
+// One remote console line, parsed. ALMA_DIAG_NONE means "not on the
+// allow-list: refuse it".
+typedef enum {
+    ALMA_DIAG_NONE,
+    ALMA_DIAG_PET_STATUS,      // "alma_pet?"
+    ALMA_DIAG_PET_FEED,        // "alma_pet=feed"
+    ALMA_DIAG_PET_PET,         // "alma_pet=pet"
+    ALMA_DIAG_PET_SLEEP,       // "alma_pet=sleep"
+    ALMA_DIAG_PET_WAKE,        // "alma_pet=wake"
+    ALMA_DIAG_PET_OUTFIT,      // "alma_pet=outfit:N", N 0..6, returned in *outfit
+    ALMA_DIAG_WEATHER_STATUS,  // "alma_weather?"
+    ALMA_DIAG_WEATHER_REFRESH, // "alma_weather=refresh"
+    ALMA_DIAG_UPDATE_STATUS,   // "alma_update?"
+    ALMA_DIAG_UPDATE_CHECK,    // "alma_update=check"
+    ALMA_DIAG_UPDATE_INSTALL,  // "alma_update=install"
+} alma_diag_action_t;
+
+// Parse one remote console line. Returns the action, or ALMA_DIAG_NONE.
+// *outfit is set only for ALMA_DIAG_PET_OUTFIT. Exact match only: trailing
+// spaces, extra words or a different number format are refused.
+alma_diag_action_t alma_diag_parse(const char *line, int *outfit);
+
+// Outfit number -> short name ("none", "rain", "sun", "cold", "snow",
+// "wind", "night"); out of range -> "none".
+const char *alma_diag_outfit_name(int outfit);
+
+// Everything the remote status reply carries, gathered by the caller.
+typedef struct {
+    const char *version;       // firmware version, e.g. "0.2.5"
+    uint32_t uptime_s;
+    const char *wifi_ssid;     // "" if unknown
+    int wifi_rssi;             // dBm, or 0 if unknown
+    uint32_t heap_free;        // bytes, internal heap
+    uint32_t heap_largest;     // largest free internal block, bytes
+    uint8_t hunger, happy, energy, health;  // 0..100
+    const char *mood;          // e.g. "normal"
+    bool sleeping;
+    const char *stage;         // "Baby" / "Child" / "Teen" / "Adult"
+    uint32_t age_min;          // powered-on minutes
+    int outfit;                // 0..6
+    const char *weather_last;  // last weather fetch result, e.g. "9.1C code 3 wind 7 -> outfit 3"
+    int64_t weather_age_s;     // seconds since the last fetch attempt, -1 if never
+    int update_state;          // alma_upd_state_t as an int (0 idle .. 5 failed)
+    const char *update_msg;    // short update message, e.g. "0.2.5 available"
+} alma_diag_status_t;
+
+// Format the status as compact human-readable text, one fact per line.
+// Always NUL-terminates; truncates rather than overflows.
+void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s);

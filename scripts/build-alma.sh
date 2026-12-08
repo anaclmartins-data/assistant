@@ -18,11 +18,17 @@ PROFILE="${ALMA_PROFILE:-waveshare-s3-18}"   # other values are for negative tes
 B=build-alma-${PROFILE#waveshare-}
 NAME="alma-$PROFILE-v$VER"
 
-restore() { git -C "$SDK" checkout -q -- . 2>/dev/null || true; rm -f "$SDK_ESP32"/main/alma_*.[ch]; rm -rf "$SDK_ESP32/components/muse/avatar"; }
+restore() { git -C "$SDK" checkout -q -- . 2>/dev/null || true; rm -f "$SDK_ESP32"/main/alma_*.[ch]; rm -rf "$SDK_ESP32/components/muse/avatar" "$SDK_ESP32/components/alma_control"; }
 trap restore EXIT
 [ -z "$(git -C "$SDK" status --porcelain)" ] || { echo "SDK checkout is not clean; refusing to patch" >&2; exit 3; }
 git -C "$SDK" apply "$ALMA_ROOT/firmware/patches/0001-alma-update.patch"
 cp "$ALMA_ROOT"/firmware/src/alma_*.[ch] "$SDK_ESP32/main/"
+# Alma remote diagnostics/console: the SDK's supported product-control hook
+# (esp32/docs/product-integration.md). The component is copied into the
+# SDK tree like the main/ sources above; the three -D flags below select it
+# (all three together, or all absent). Without them the build is unchanged
+# and alma.status / alma.console are simply not advertised.
+cp -r "$ALMA_ROOT/firmware/control/alma_control" "$SDK_ESP32/components/"
 # Alma's avatar (drawn by Muse via the SDK avatar tool; the SDK build uses this file in place of the default).
 mkdir -p "$SDK_ESP32/components/muse/avatar" && cp "$ALMA_ROOT/firmware/avatar/muse_pixel.c" "$SDK_ESP32/components/muse/avatar/muse_pixel.c"
 
@@ -32,6 +38,9 @@ rm -rf managed_components dependencies.lock "$B/sdkconfig"
 mkdir -p "$B"
 printf 'CONFIG_SECURE_BOOT_SIGNING_KEY="%s"\n' "$KEY" > "$B/alma-key.cfg"
 idf.py -B "$B" -DIDF_TARGET=esp32s3 -DSDKCONFIG="$B/sdkconfig" -DPROJECT_VER="$VER" ${CRASH} \
+  -DPRODUCT_CONTROL_COMPONENT=alma_control \
+  -DPRODUCT_CONTROL_EXTENSION_HEADER=alma_control_extension.h \
+  -DPRODUCT_CONTROL_EXTENSION_IMPL=alma_control_extension.inc \
   -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-$PROFILE;$ALMA_ROOT/firmware/sdkconfig.alma;$SDK_ESP32/$B/alma-key.cfg" \
   build > "$B/build.log" 2>&1 || { grep -E "error:|undefined" "$B/build.log" | head; tail -5 "$B/build.log"; exit 1; }
 rm -rf managed_components dependencies.lock

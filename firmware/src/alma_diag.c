@@ -1,0 +1,79 @@
+// Alma remote diagnostics: allow-list parser + status formatter.
+// Pure C (see alma_diag.h). No ESP-IDF, no heap allocation, no I/O.
+#include "alma_diag.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static bool exact(const char *line, const char *want)
+{
+    return line && strcmp(line, want) == 0;
+}
+
+alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
+{
+    if (!line || !line[0]) return ALMA_DIAG_NONE;
+    if (outfit) *outfit = -1;
+    if (exact(line, "alma_pet?")) return ALMA_DIAG_PET_STATUS;
+    if (exact(line, "alma_pet=feed")) return ALMA_DIAG_PET_FEED;
+    if (exact(line, "alma_pet=pet")) return ALMA_DIAG_PET_PET;
+    if (exact(line, "alma_pet=sleep")) return ALMA_DIAG_PET_SLEEP;
+    if (exact(line, "alma_pet=wake")) return ALMA_DIAG_PET_WAKE;
+    if (exact(line, "alma_weather?")) return ALMA_DIAG_WEATHER_STATUS;
+    if (exact(line, "alma_weather=refresh")) return ALMA_DIAG_WEATHER_REFRESH;
+    if (exact(line, "alma_update?")) return ALMA_DIAG_UPDATE_STATUS;
+    if (exact(line, "alma_update=check")) return ALMA_DIAG_UPDATE_CHECK;
+    if (exact(line, "alma_update=install")) return ALMA_DIAG_UPDATE_INSTALL;
+    // "alma_pet=outfit:N" — exactly one digit, 0..6, nothing after it.
+    const char p[] = "alma_pet=outfit:";
+    size_t n = sizeof(p) - 1;
+    if (strncmp(line, p, n) == 0 && line[n] >= '0' && line[n] <= '6' && line[n + 1] == '\0') {
+        if (outfit) *outfit = line[n] - '0';
+        return ALMA_DIAG_PET_OUTFIT;
+    }
+    return ALMA_DIAG_NONE;
+}
+
+const char *alma_diag_outfit_name(int outfit)
+{
+    static const char *const names[] = {"none", "rain", "sun", "cold", "snow", "wind", "night"};
+    return (outfit >= 0 && outfit < 7) ? names[outfit] : "none";
+}
+
+void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
+{
+    if (!buf || cap == 0) return;
+    buf[0] = '\0';
+    if (!s) {
+        snprintf(buf, cap, "no status");
+        return;
+    }
+    // One fact per line, in a fixed order, so a human (or Muse) can scan it
+    // and so a missing field is obvious rather than silently absent.
+    snprintf(buf, cap,
+             "version %s\n"
+             "uptime %us\n"
+             "wifi %s rssi %d\n"
+             "heap free %u largest %u\n"
+             "needs hunger %u happy %u energy %u health %u\n"
+             "mood %s sleeping %s stage %s age %umin\n"
+             "outfit %s (%d)\n"
+             "weather %s (age %llds)\n"
+             "update state %d %s",
+             s->version ? s->version : "?",
+             (unsigned)s->uptime_s,
+             (s->wifi_ssid && s->wifi_ssid[0]) ? s->wifi_ssid : "?",
+             s->wifi_rssi,
+             (unsigned)s->heap_free, (unsigned)s->heap_largest,
+             (unsigned)s->hunger, (unsigned)s->happy,
+             (unsigned)s->energy, (unsigned)s->health,
+             s->mood ? s->mood : "?",
+             s->sleeping ? "yes" : "no",
+             s->stage ? s->stage : "?",
+             (unsigned)s->age_min,
+             alma_diag_outfit_name(s->outfit), s->outfit,
+             (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
+             (long long)s->weather_age_s,
+             s->update_state,
+             (s->update_msg && s->update_msg[0]) ? s->update_msg : "");
+}

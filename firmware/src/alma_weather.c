@@ -88,6 +88,16 @@ typedef struct { char buf[BODY_MAX]; size_t len; } body_t;
 static bool s_running;
 static esp_timer_handle_t s_timer;
 static char s_last[96] = "not fetched yet";
+static int64_t s_last_us = -1;   // esp_timer time the last fetch attempt finished, -1 = never
+
+// Last fetch result, for remote diagnostics (alma.status) and the on-screen
+// diagnostics line. Never blocks: plain copy under no lock (s_last is only
+// ever written by the fetch task, one writer).
+void alma_weather_last(char *buf, size_t cap, int64_t *age_s)
+{
+    if (buf && cap) snprintf(buf, cap, "%s", s_last);
+    if (age_s) *age_s = s_last_us < 0 ? -1 : (esp_timer_get_time() - s_last_us) / 1000000;
+}
 
 static esp_err_t on_http(esp_http_client_event_t *e)
 {
@@ -148,6 +158,7 @@ static void fetch_task(void *arg)
         alma_pet_set_outfit(outfit);   /* only on a real change */
     }
 out:
+    s_last_us = esp_timer_get_time();   // every attempt counts, success or failure
     free(b);
     s_running = false;
     vTaskDelete(NULL);
@@ -156,9 +167,18 @@ out:
 bool alma_weather_refresh(void)
 {
     if (s_running) return false;
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 20 * 1024) return false;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 20 * 1024) {
+        // Used to fail silently: the timer kept firing, nothing ever fetched,
+        // and the only trace was on the USB console. Record it like any other
+        // fetch failure so remote diagnostics can see it.
+        snprintf(s_last, sizeof(s_last), "fetch skipped: low heap");
+        s_last_us = esp_timer_get_time();
+        return false;
+    }
     s_running = true;
     if (xTaskCreate(fetch_task, "alma_wx", 6144, NULL, 4, NULL) != pdPASS) {
+        snprintf(s_last, sizeof(s_last), "fetch skipped: task create failed");
+        s_last_us = esp_timer_get_time();
         s_running = false;
         return false;
     }

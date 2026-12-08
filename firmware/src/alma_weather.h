@@ -16,6 +16,8 @@
 // compile with -DALMA_WEATHER_HOST_TEST.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "alma_pet.h"
 
 alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool is_night);
@@ -23,3 +25,11 @@ bool alma_weather_parse(const char *json, float *temp_c, int *code, float *wind_
 void alma_weather_init(void);        // first fetch ~60 s after boot, then every 30 min
 bool alma_weather_refresh(void);     // manual fetch; false if one is already running
 bool alma_weather_console(const char *line);  // >alma_weather? | =refresh
+// Last fetch result for remote diagnostics (alma_diag / alma.status):
+// copies the s_last string ("9.1C code 3 wind 7 -> outfit 3",
+// "fetch failed, HTTP 0", "not fetched yet", ...). *age_s is seconds since
+// the last fetch attempt finished, or -1 if none has finished yet.
+// ESP-IDF only (needs the running fetch task); not in host-test builds.
+#ifndef ALMA_WEATHER_HOST_TEST
+void alma_weather_last(char *buf, size_t cap, int64_t *age_s);
+#endif

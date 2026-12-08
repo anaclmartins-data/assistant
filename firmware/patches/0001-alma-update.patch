@@ -84,7 +84,7 @@ diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
 index 8ea7608..5443ff2 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,11 @@ set(GADGET_SRCS
+@@ -38,6 +38,12 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -93,6 +93,7 @@ index 8ea7608..5443ff2 100644
 +    "alma_ui.c"
 +    "alma_weather.c"
 +    "alma_handle.c"
++    "alma_diag.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"

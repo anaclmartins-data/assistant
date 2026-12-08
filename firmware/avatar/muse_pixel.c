@@ -119,6 +119,18 @@ void alma_set_look(int outfit, int mood)
     s_alma_mood = (mood >= ALMA_MOOD_NORMAL && mood <= ALMA_MOOD_EXCITED) ? mood : ALMA_MOOD_NORMAL;
 }
 
+/* Alma reacts to handling (alma_handle.c): a flip tumbles her, a plug-in
+ * surprises her. Each lasts 2.5 s. The triggers are latched here in pose
+ * time (seconds since boot, p->t), so the animation is driven by the same
+ * clock as every other motion and cannot run twice from one trigger. */
+static volatile int s_tumble_req, s_plug_req;
+static float s_tumble_t0 = -1, s_plug_t0 = -1;
+#define ALMA_TUMBLE_SECS 2.5f
+#define ALMA_PLUG_SECS 2.5f
+
+void alma_avatar_tumble(void) { s_tumble_req = 1; }
+void alma_avatar_plug(void) { s_plug_req = 1; }
+
 typedef struct {
     float r, g, b;
 } rgb_t;
@@ -1376,6 +1388,13 @@ void muse_pixel_render(const muse_pose_t *p)
     float happy = p->happy;
     float level = p->level;
     float t = p->t;
+    /* Latch handling reactions in pose time (see alma_avatar_tumble/plug). */
+    if (s_tumble_req) { s_tumble_req = 0; s_tumble_t0 = t; }
+    if (s_plug_req) { s_plug_req = 0; s_plug_t0 = t; }
+    float tumble_t = s_tumble_t0 >= 0 ? t - s_tumble_t0 : 99.0f;
+    float plug_t = s_plug_t0 >= 0 ? t - s_plug_t0 : 99.0f;
+    bool tumbling = tumble_t < ALMA_TUMBLE_SECS;
+    bool plugging = plug_t < ALMA_PLUG_SECS;
     bool working = mode == MUSE_MODE_THINKING && p->working > 0.5f;
     muse_speaking_update(&speech, mode == MUSE_MODE_SPEAKING, dt, p->mode_t, level);
 
@@ -1450,6 +1469,19 @@ void muse_pixel_render(const muse_pose_t *p)
     }
     if (eff_mood == ALMA_MOOD_SICK) {
         lean += sinf(t * 5.0f) * 0.6f;
+    }
+    if (tumbling) {
+        /* The tumble: she rolls side to side, squashes, hops, and her bow
+         * spins — still the same drop, point and bow visible throughout.
+         * Dizzy first, then a happy landing (face override, below). */
+        lean += sinf(tumble_t * 12.0f) * 6.0f;
+        hop += fabsf(sinf(tumble_t * 9.0f)) * 4.0f;
+        bow_wiggle += sinf(tumble_t * 16.0f) * 1.5f;
+    }
+    if (plugging) {
+        /* The plug-in surprise: excited little hops and a spinning bow. */
+        hop += fabsf(sinf(plug_t * 10.0f)) * 3.0f;
+        bow_wiggle += sinf(plug_t * 14.0f) * 1.0f;
     }
 
     /* Boot: Alma pops up from a squash, then opens her eyes. */
@@ -1574,6 +1606,16 @@ void muse_pixel_render(const muse_pose_t *p)
         style = EYES_HAPPY;
         mouth = MOUTH_GRIN;
     }
+    /* Handling reactions override the face for their 2.5 s, in any mode:
+     * dizzy X eyes mid-tumble, then a happy landing; star eyes and a big
+     * grin for the plug-in surprise. */
+    if (tumbling) {
+        style = tumble_t < 1.8f ? EYES_X : EYES_HAPPY;
+        mouth = tumble_t < 1.8f ? MOUTH_O : MOUTH_GRIN;
+    } else if (plugging) {
+        style = EYES_STAR;
+        mouth = MOUTH_GRIN;
+    }
 
     float gaze_x = s_eyes.gx;
     if (eff_mood == ALMA_MOOD_SICK) {
@@ -1617,6 +1659,10 @@ void muse_pixel_render(const muse_pose_t *p)
 
     /* ---- foreground ---- */
     draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);
+    if (tumbling || plugging) {
+        /* Extra twinkles around her for the whole reaction. */
+        draw_sparkles(p, j.cx, j.cy, true, 2.0f, 6);
+    }
 
     float top = j.cy - j.b;
     if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {

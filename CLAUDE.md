@@ -112,6 +112,16 @@ Install tools only with the user's approval.
 - Weather `firmware/src/alma_weather.[ch]`: free Open-Meteo fetch for London every 30 min (no key), hand-parsed, mapped to
   outfits (snow > rain > cold <=10C > sun >=25C clear > wind >=30 km/h > night 22:00-07:00 > none); failures keep the
   previous outfit. Console: `>alma_weather?`, `>alma_weather=refresh`.
+- Handling `firmware/src/alma_handle.[ch]` (Charm parity: reacts to handling): flip to tumble + surprise on plug-in.
+  Flip: the QMI8658 IMU at 10 Hz in its own task (the patch wires the SDK's tested `boards/qmi8658_motion.c` into the
+  s3-18 board as `muse_board->motion_enable/read`; the SDK's lift-wake/face-down-quiet machinery stays OFF). Tumble when
+  gravity is along -Y (display top at 6 o'clock), dominant axis, |a| 0.75–1.25 g, sustained ~0.5 s — a shake never
+  triggers it. 2.5 s tumble animation in `muse_pixel.c` (`alma_avatar_tumble()`: rolling lean, hops, dizzy X eyes, happy
+  landing, +happiness like a pet), 10 s cooldown, cannot refire until righted. Plug-in: AXP2101 VBUS via
+  `muse_state_power().usb`, debounced over 2 readings; 2.5 s surprise (`alma_avatar_plug()`: star eyes, grin, hops,
+  sparkles). No battery fitted, so plug-in IS boot: the surprise also plays once ~3 s after boot. Never repeats while
+  USB stays in, never blocks boot or OTA. Console: `>alma_handle?`, `>alma_handle=tumble|plug|probe` (`=probe` prints the
+  raw accel — check the axis sign on the real board first; see `docs/alma-handle-test-notes.md`).
 - Console tests: `>alma_pet?`, `>alma_pet=feed|pet|sleep|wake|ff:MIN|set:H,P,E,L|outfit:N`.
 - Not done yet: games (fidget spinner etc.), accessories-with-use, evening wind-down dimming.
   Screen appearance of outfits not yet reviewed by Ana.

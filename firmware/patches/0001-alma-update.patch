@@ -6,19 +6,19 @@ index b5a9d44..83c4aa8 100644
  /* ---------- About ---------- */
  
  static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
-+/* Orfeu: signed update from GitHub Releases (main/orfeu_update.c). */
-+typedef enum { ORFEU_UPD_IDLE, ORFEU_UPD_CHECKING, ORFEU_UPD_UP_TO_DATE, ORFEU_UPD_AVAILABLE, ORFEU_UPD_INSTALLING, ORFEU_UPD_FAILED } orfeu_upd_state_t;
-+extern bool orfeu_update_check(void);
-+extern bool orfeu_update_install(void);
-+extern orfeu_upd_state_t orfeu_update_state(char *msg, size_t cap);
-+static lv_obj_t *s_orfeu_btn_lbl, *s_orfeu_note;
-+static void on_orfeu_update(lv_event_t *e)
++/* Alma: signed update from GitHub Releases (main/alma_update.c). */
++typedef enum { ALMA_UPD_IDLE, ALMA_UPD_CHECKING, ALMA_UPD_UP_TO_DATE, ALMA_UPD_AVAILABLE, ALMA_UPD_INSTALLING, ALMA_UPD_FAILED } alma_upd_state_t;
++extern bool alma_update_check(void);
++extern bool alma_update_install(void);
++extern alma_upd_state_t alma_update_state(char *msg, size_t cap);
++static lv_obj_t *s_alma_btn_lbl, *s_alma_note;
++static void on_alma_update(lv_event_t *e)
 +{
 +    (void)e;
-+    if (orfeu_update_state(NULL, 0) == ORFEU_UPD_AVAILABLE) {
-+        orfeu_update_install();
++    if (alma_update_state(NULL, 0) == ALMA_UPD_AVAILABLE) {
++        alma_update_install();
 +    } else {
-+        orfeu_update_check();
++        alma_update_check();
 +    }
 +}
  static const char *about_hint(void)
@@ -28,8 +28,8 @@ index b5a9d44..83c4aa8 100644
      lv_obj_add_event_cb(lv_obj_get_parent(s_about_fw), on_about_fw, LV_EVENT_CLICKED, NULL);
      s_about_id = info_row(list, "ID");
      s_about_reset = info_row(list, "Last reset");
-+    button(list, "Check for update", COLOR_ACCENT, on_orfeu_update, &s_orfeu_btn_lbl);
-+    s_orfeu_note = note(list, "");
++    button(list, "Check for update", COLOR_ACCENT, on_alma_update, &s_alma_btn_lbl);
++    s_alma_note = note(list, "");
      s_about_note = note(list, about_hint());
      s_fw_taps = 0;
  }
@@ -38,10 +38,10 @@ index b5a9d44..83c4aa8 100644
      set_text(s_about_id, b.name);
      set_text(s_about_reset, muse_settings_ui_last_reset());
 +    char umsg[96];
-+    orfeu_upd_state_t ust = orfeu_update_state(umsg, sizeof(umsg));
-+    set_text(s_orfeu_btn_lbl, ust == ORFEU_UPD_AVAILABLE ? "Install update"
-+                              : ust == ORFEU_UPD_CHECKING || ust == ORFEU_UPD_INSTALLING ? "Working..." : "Check for update");
-+    set_text(s_orfeu_note, umsg);
++    alma_upd_state_t ust = alma_update_state(umsg, sizeof(umsg));
++    set_text(s_alma_btn_lbl, ust == ALMA_UPD_AVAILABLE ? "Install update"
++                              : ust == ALMA_UPD_CHECKING || ust == ALMA_UPD_INSTALLING ? "Working..." : "Check for update");
++    set_text(s_alma_note, umsg);
      /* The tap counter goes back to the hint once the taps stop. */
      if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
          s_fw_taps = 0;
@@ -53,7 +53,7 @@ index 8ea7608..a101071 100644
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
-+    "orfeu_update.c"
++    "alma_update.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
@@ -61,9 +61,9 @@ index 8ea7608..a101071 100644
      REQUIRES ${GADGET_REQUIRES}
  )
  
-+# Orfeu: a rollback-test image (build-orfeu.sh --crash) aborts at boot.
-+if(ORFEU_TEST_CRASH)
-+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ORFEU_TEST_CRASH=1)
++# Alma: a rollback-test image (build-alma.sh --crash) aborts at boot.
++if(ALMA_TEST_CRASH)
++    target_compile_definitions(${COMPONENT_LIB} PRIVATE ALMA_TEST_CRASH=1)
 +endif()
 +
  # Apply only to main; the selected component exports the include directories.
@@ -77,7 +77,7 @@ index 1b75bc0..4ff3d97 100644
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
-+#include "orfeu_update.h"
++#include "alma_update.h"
  #endif
  #include "session_image.h"
  #include "mg_face.h"
@@ -85,7 +85,7 @@ index 1b75bc0..4ff3d97 100644
  #endif
  
  void muse_glue_start(void) {
-+    orfeu_update_init();   // Orfeu: GitHub-release updater (orfeu_update.c)
++    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
@@ -97,7 +97,7 @@ index 3687f5d..8ba37ec 100644
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
-+#include "orfeu_update.h"
++#include "alma_update.h"
  
  #include <stdio.h>
  #include <string.h>
@@ -105,7 +105,7 @@ index 3687f5d..8ba37ec 100644
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
-+    if (orfeu_update_console(line)) return true;   // Orfeu: >orfeu_update=check|install, >orfeu_update?
++    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.
          printf("@version %s\n", esp_app_get_description()->version);

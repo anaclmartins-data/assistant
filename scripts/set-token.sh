@@ -2,7 +2,7 @@
 # Send your Muse SDK token to the board over USB serial (it is stored in the board's NVS).
 # Create the token file WITHOUT typing the token anywhere visible:
 #   1. Copy the token in your browser (gadgets.muse.ai/settings/sdk-tokens).
-#   2. mkdir -p ~/.orfeu && pbpaste > ~/.orfeu/sdk-token && chmod 600 ~/.orfeu/sdk-token
+#   2. mkdir -p ~/.alma && pbpaste > ~/.alma/sdk-token && chmod 600 ~/.alma/sdk-token
 # Then: scripts/set-token.sh [serial-port]
 set -e
 . "$(dirname "$0")/env.sh"

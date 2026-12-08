@@ -40,16 +40,16 @@ jobs:
 
       - name: Signing key
         env:
-          KEY: ${{ secrets.ORFEU_SIGNING_KEY }}
+          KEY: ${{ secrets.ALMA_SIGNING_KEY }}
         run: |
-          mkdir -p ~/.orfeu
+          mkdir -p ~/.alma
           if [ -n "$KEY" ]; then
-            umask 077; printf '%s\n' "$KEY" > ~/.orfeu/signing_key.pem
+            umask 077; printf '%s\n' "$KEY" > ~/.alma/signing_key.pem
             echo "SIGNED_WITH_REAL_KEY=1" >> "$GITHUB_ENV"
           else
             # No secret (e.g. a fork): a throwaway key, only to prove the build compiles. Never released.
             . ~/esp/esp-idf-v6/export.sh >/dev/null
-            espsecure generate-signing-key --version 2 --scheme rsa3072 ~/.orfeu/signing_key.pem
+            espsecure generate-signing-key --version 2 --scheme rsa3072 ~/.alma/signing_key.pem
           fi
 
       - name: Version
@@ -59,7 +59,7 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Build
-        run: scripts/build-orfeu.sh "${{ steps.ver.outputs.version }}"
+        run: scripts/build-alma.sh "${{ steps.ver.outputs.version }}"
 
       - name: Check signing key matches the one the boards trust
         if: env.SIGNED_WITH_REAL_KEY == '1'
@@ -81,4 +81,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/*.bin dist/manifest.json dist/SHA256SUMS \
-            --title "Orfeu $GITHUB_REF_NAME" --generate-notes --latest
+            --title "Alma $GITHUB_REF_NAME" --generate-notes --latest

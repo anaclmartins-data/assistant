@@ -64,9 +64,30 @@ Install tools only with the user's approval.
 - Phase 1 (research, repo, recovery): done, committed.
 - Phase 2 (toolchain + unmodified build): done. ESP-IDF v6.0.3 in ~/esp/esp-idf-v6; `scripts/build.sh` builds s3-18 (~2 min, 2.3 MB of 4 MB slot).
 - Phase 3 (flash, pair, test): flashed unmodified Muse firmware 2026-12-08; boots, mic self-test OK, BLE advertising for setup. Paired and connected 2026-12-08 09:16, spoken replies working by 09:22. Device went offline 09:44 (lost Wi-Fi, "Set up Wi-Fi" screen), reconnected 10:17 after Wi-Fi re-setup via Bluetooth. Firmware `1.0.0+g69256cc9`, Wi-Fi "Hyperoptic Fibre D903 2.4". Scripts: scripts/{build,flash,set-token,monitor,restore-factory}.sh
-- Repo v0.1.1, commit b5d507a, 2026-12-08.
+- Firmware 0.1.x: signed OTA working (see Wireless updates below).
 - Next: Alma — see `prompts/alma-prompt.md` (permanent avatar, weather outfits, Tamagotchi MVP), then `prompts/alma-followup-prompts.md` (games/growth, proactive, wireless updates), one prompt at a time.
 - Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval.
 
-## Rename note (2026-12-08)
-The project is now called Alma throughout user-facing docs and prompts. Code identifiers still use the old name in places — `firmware/src/orfeu_update.*`, `firmware/sdkconfig.orfeu`, `firmware/patches/0001-orfeu-update.patch`, `scripts/build-orfeu.sh`, `ORFEU_*` env vars, `ORFEU_SIGNING_KEY` (GitHub secret), `~/.orfeu`, and the console command `>orfeu_update`. Do NOT rename those by sed alone: renaming them needs a file rename, a secret rename in GitHub, moving `~/.orfeu`, and a full build + OTA test on the Mac Mini. Treat that as a separate refactor task.
+## Wireless updates (OTA), built 2026-12-08
+- Reuses the SDK's own `ota_start()` (HTTPS only, chip/model/version checks, RSA signature against the key of the
+  RUNNING app, 2 x 4 MB slots, rollback). Our code only adds a trigger: `firmware/src/alma_update.[ch]`, applied to the
+  pinned SDK by `firmware/patches/0001-alma-update.patch` at build time (the submodule is never left modified).
+- Trigger: touchscreen Settings > About > "Check for update" / "Install update", or serial `>alma_update=check|install`,
+  `>alma_update?`. It reads `releases/latest/download/manifest.json` of `anaclmartins-data/assistant` (board id must
+  match, image URL must be under that repo's releases), then installs.
+- Signing: our own RSA-3072 key, private half ONLY in `~/.alma/signing_key.pem` (mode 600, back it up off this Mac)
+  and, when set, the GitHub secret `ALMA_SIGNING_KEY`. Its public digest is `firmware/trusted-key.digest`; CI refuses to
+  release an image signed with another key. The SDK's `dev_signing_key.pem` is public: images signed with it are rejected.
+  Losing the key means boards can only be updated by USB.
+- Build: `scripts/build-alma.sh X.Y.Z [--crash]` -> `dist/` (bin, manifest.json, SHA256SUMS). `ALMA_PROFILE=...` builds
+  another board's image (negative tests only). Flash by USB: see docs/RECOVERY.md.
+- Health check: a new image is kept only when it reaches Muse's authenticated control connection within 5 minutes
+  (SDK `ota_verify_task`); otherwise, or if it crashes, the bootloader reverts to the previous slot.
+- Tested 2026-12-08 on the real board: 0.1.0 -> 0.1.1 -> 0.1.2 over Wi-Fi (Wi-Fi, pairing and the Muse session kept);
+  rejected: corrupted image (ESP_ERR_OTA_VALIDATE_FAILED), image signed with the public dev key ("signature bad"),
+  image for another board (refused before writing); crash-on-boot image rolled back to 0.1.2 by itself.
+- GitHub Actions workflow `.github/workflows/release.yml` is in place but needs the repo secret `ALMA_SIGNING_KEY`
+  (set by the repo owner; I was not allowed to upload the key). Until then releases are built and published locally
+  with the same script.
+- Rename (2026-12-08): all Orfeu identifiers are now Alma (files, `ALMA_*` env vars, `~/.alma`, console command
+  `>alma_update`, log tag `alma.update`). Git history still contains the old name.

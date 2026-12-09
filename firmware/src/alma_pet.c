@@ -6,6 +6,9 @@
 #include <string.h>
 #include <time.h>
 
+#include "alma_settings.h"
+#include "alma_intentions.h"
+#include "alma_ritual.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -22,8 +25,8 @@ extern void alma_set_look(int outfit, int mood) __attribute__((weak));
 
 #define MAGIC 0xA1AA0001u
 #define SAVE_EVERY_MIN 5
-#define NIGHT_START 22
-#define NIGHT_END 7
+// Quiet hours now live in settings (alma_settings_t.quiet_start/end,
+// defaults 22:00-07:00); see alma_pet_quiet_hours().
 
 typedef struct {
     uint32_t magic;
@@ -70,10 +73,15 @@ static void load(void) {
     nvs_close(h);
 }
 
-bool alma_pet_quiet_hours(void) {
+bool alma_pet_quiet_hours(void)
+{
     struct tm t;
     if (!muse_clock_local(&t)) return false;
-    return t.tm_hour >= NIGHT_START || t.tm_hour < NIGHT_END;
+    // Quiet hours come from settings (defaults 22:00-07:00); they used to
+    // be hardcoded here. alma_settings_get() returns the defaults before
+    // alma_settings_init() has run, so this is safe at any time.
+    alma_settings_t s = alma_settings_get();
+    return alma_settings_quiet_hours(&s, t.tm_hour);
 }
 
 static alma_mood_t mood_of(const blob_t *b) {
@@ -123,6 +131,7 @@ static void touch_state(void) {
 
 // One minute of life. Gentle numbers: from full, hunger lasts ~8 h awake.
 static void tick_minutes(int minutes) {
+    bool rested_wake = false;   // energy back to 100 overnight: she wakes up rested
     for (int m = 0; m < minutes; m++) {
         taskENTER_CRITICAL(&s_lock);
         blob_t *b = &s_b;
@@ -135,17 +144,23 @@ static void tick_minutes(int minutes) {
         for (int i = 1; i < ALMA_NEED_HEALTH; i++) if (b->need[i] < lowest) lowest = b->need[i];
         // Health slips when neglected, recovers with care. Never below 10: no death, ever.
         b->need[ALMA_NEED_HEALTH] = clampf(b->need[ALMA_NEED_HEALTH] + (lowest < 15 ? -0.25f : 0.20f), 10, 100);
-        if (sl && b->need[ALMA_NEED_ENERGY] >= 100 && !alma_pet_quiet_hours()) b->sleeping = 0;   // rested, and not night
+        // Rested and not night: she wakes up. The flag is NOT flipped
+        // here (that would leave the pet awake with a dark screen — the
+        // old behaviour); the wake goes through the ritual below, which
+        // wakes the screen and the pet together, with a greeting when
+        // it is morning.
+        if (sl && b->need[ALMA_NEED_ENERGY] >= 100 && !alma_pet_quiet_hours()) rested_wake = true;
         s_dirty = true;
         s_since_save++;
         taskEXIT_CRITICAL(&s_lock);
     }
+    if (rested_wake) alma_ritual_wake("rested");
     // Night and quiet for 10 minutes: she nods off (any touch or voice wakes her).
     bool sl;
     taskENTER_CRITICAL(&s_lock);
     sl = s_b.sleeping;
     taskEXIT_CRITICAL(&s_lock);
-    if (!sl && alma_pet_quiet_hours() && muse_state_idle_secs() >= 600.0f) alma_pet_set_sleeping(true);
+    if (!sl && alma_pet_quiet_hours() && muse_state_idle_secs() >= 600.0f) alma_ritual_goodnight("quiet hours");
     push_look();
     bool due;
     taskENTER_CRITICAL(&s_lock);
@@ -162,6 +177,14 @@ static void poll_cb(void *arg) {
     float secs;
     muse_mode_t mode = muse_state_mode(&secs);
     if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
+        // Talking during the goodnight wind-down cancels it: Ana is
+        // talking to her, not putting her to sleep.
+        if (alma_ritual_winding_down()) alma_ritual_skip();
+        // Talking while the morning intentions prompt is open: she is
+        // telling Alma her intentions, so the prompt switches to
+        // listening and stays open. The words themselves travel in the
+        // normal Muse conversation; this only changes the screen.
+        alma_intentions_note_voice();
         s_talk_s += 5;
         taskENTER_CRITICAL(&s_lock);
         bool wake = s_b.sleeping;
@@ -176,14 +199,34 @@ static void poll_cb(void *arg) {
 }
 
 void alma_pet_feed(void) {
+    bool was_sleeping;
     taskENTER_CRITICAL(&s_lock);
     bool hungry = s_b.need[ALMA_NEED_HUNGER] < 90;
     s_b.need[ALMA_NEED_HUNGER] = clampf(s_b.need[ALMA_NEED_HUNGER] + 35, 0, 100);
     if (hungry) s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + 4, 0, 100);
-    s_b.sleeping = 0;
+    was_sleeping = s_b.sleeping;
     taskEXIT_CRITICAL(&s_lock);
+    // Feeding wakes her — including the screen, via set_sleeping's sync.
+    // (Only when she was asleep; otherwise the flag is already clear.)
+    if (was_sleeping) alma_pet_set_sleeping(false);
     touch_state();
     muse_state_make_happy();
+    push_look();
+    save();
+}
+
+void alma_pet_play_reward(int happy_delta, int energy_delta) {
+    // A game reward, e.g. one good fidget spin: a little happiness for
+    // playing, a little energy spent. Both are clamped to their ranges
+    // (health never below 10, everything 0..100) and saved, exactly
+    // like a feed or a pet. Mood is NOT set here: it is derived from
+    // the needs by mood_of(), so a reward can only nudge her towards
+    // excited, never force it. Growth is untouched (powered-on minutes).
+    taskENTER_CRITICAL(&s_lock);
+    s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + (float)happy_delta, 0, 100);
+    s_b.need[ALMA_NEED_ENERGY] = clampf(s_b.need[ALMA_NEED_ENERGY] + (float)energy_delta, 0, 100);
+    taskEXIT_CRITICAL(&s_lock);
+    touch_state();
     push_look();
     save();
 }
@@ -202,9 +245,17 @@ void alma_pet_pet(void) {
 }
 
 void alma_pet_set_sleeping(bool sleeping) {
+    bool changed;
     taskENTER_CRITICAL(&s_lock);
+    changed = (bool)s_b.sleeping != sleeping;
     s_b.sleeping = sleeping ? 1 : 0;
     taskEXIT_CRITICAL(&s_lock);
+    if (!changed) return;
+    // Pet sleep and screen sleep stay in sync, here and only here: putting
+    // the pet to sleep darkens the screen (the SDK's light sleep on
+    // battery), waking her lights it. Screen sleep on its own (the SDK's
+    // idle timeout) never touches the pet flag.
+    muse_state_set_asleep(sleeping);
     touch_state();
     push_look();
     save();
@@ -233,8 +284,11 @@ bool alma_pet_console(const char *line) {
     const char *a = line + sizeof(P) - 1;
     if (!strcmp(a, "=feed")) alma_pet_feed();
     else if (!strcmp(a, "=pet")) { s_last_pet_us = 0; alma_pet_pet(); }
-    else if (!strcmp(a, "=sleep")) alma_pet_set_sleeping(true);
-    else if (!strcmp(a, "=wake")) alma_pet_set_sleeping(false);
+    // Sleep/wake go through the ritual (goodnight wind-down / morning
+    // greeting). This is the remote path the Garmin wind-down (22:00)
+    // and morning (06:00) checks use.
+    else if (!strcmp(a, "=sleep")) alma_ritual_goodnight("console");
+    else if (!strcmp(a, "=wake")) alma_ritual_wake("console");
     else if (!strncmp(a, "=ff:", 4)) tick_minutes(atoi(a + 4) > 2000 ? 2000 : atoi(a + 4));   // test: fast-forward minutes
     else if (!strncmp(a, "=outfit:", 8)) alma_pet_set_outfit((alma_outfit_t)atoi(a + 8));
     else if (!strncmp(a, "=set:", 5)) {   // test: set needs H,P,E,L

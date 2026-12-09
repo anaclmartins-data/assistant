@@ -20,8 +20,15 @@
 #include "esp_wifi.h"
 
 extern "C" {
+#include "alma_battery.h"
 #include "alma_diag.h"
+#include "alma_intentions.h"
 #include "alma_pet.h"
+#include "alma_portal.h"
+#include "alma_ritual.h"
+#include "alma_settings.h"
+#include "alma_sleep.h"
+#include "alma_spinner.h"
 #include "alma_update.h"
 #include "alma_weather.h"
 }
@@ -38,6 +45,10 @@ void fill_status(cJSON *payload)
     alma_weather_last(weather_last, sizeof(weather_last), &weather_age_s);
     char upd_msg[96];
     alma_upd_state_t upd = alma_update_state(upd_msg, sizeof(upd_msg));
+    alma_batt_view_t batt;
+    alma_battery_get(&batt);
+    char portal[64];
+    alma_portal_url(portal, sizeof(portal));
 
     char ssid[33];
     copy_wifi_ssid(ssid, sizeof(ssid));
@@ -66,6 +77,17 @@ void fill_status(cJSON *payload)
     cJSON_AddNumberToObject(payload, "weather_age_s", (double)weather_age_s);
     cJSON_AddNumberToObject(payload, "update_state", (int)upd);
     cJSON_AddStringToObject(payload, "update_msg", upd_msg);
+    cJSON_AddNumberToObject(payload, "batt_pct", batt.pct);
+    cJSON_AddNumberToObject(payload, "batt_mv", batt.mv);
+    cJSON_AddBoolToObject(payload, "batt_charging", batt.charging);
+    cJSON_AddBoolToObject(payload, "batt_present", batt.present);
+    cJSON_AddStringToObject(payload, "batt_level", alma_batt_level_name(batt.level));
+    cJSON_AddStringToObject(payload, "portal_url", portal);
+    cJSON_AddStringToObject(payload, "ritual_state", alma_ritual_state_name(alma_ritual_state()));
+    cJSON_AddNumberToObject(payload, "spinner_best_rpm", (double)alma_spinner_best_rpm());
+    cJSON_AddBoolToObject(payload, "spinner_open", alma_spinner_is_open());
+    cJSON_AddStringToObject(payload, "intentions_state", alma_intentions_state_name(alma_intentions_state()));
+    cJSON_AddNumberToObject(payload, "intentions_ticks", (double)alma_intentions_ticks());
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -89,6 +111,16 @@ void fill_status(cJSON *payload)
     s.weather_age_s = weather_age_s;
     s.update_state = (int)upd;
     s.update_msg = upd_msg;
+    s.batt_pct = batt.pct;
+    s.batt_mv = batt.mv;
+    s.batt_charging = batt.charging;
+    s.batt_level = alma_batt_level_name(batt.level);
+    s.portal_url = portal;
+    s.ritual_state = alma_ritual_state_name(alma_ritual_state());
+    s.spinner_best_rpm = alma_spinner_best_rpm();
+    s.spinner_open = alma_spinner_is_open();
+    s.intentions_state = alma_intentions_state_name(alma_intentions_state());
+    s.intentions_ticks = alma_intentions_ticks();
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -127,6 +159,27 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_UPDATE_STATUS: return "alma_update?";
     case ALMA_DIAG_UPDATE_CHECK: return "alma_update=check";
     case ALMA_DIAG_UPDATE_INSTALL: return "alma_update=install";
+    case ALMA_DIAG_BATTERY_STATUS: return "alma_battery?";
+    case ALMA_DIAG_SLEEP_STATUS: return "alma_sleep?";
+    case ALMA_DIAG_SLEEP_SLEEP: return "alma_sleep=sleep";
+    case ALMA_DIAG_SLEEP_WAKE: return "alma_sleep=wake";
+    case ALMA_DIAG_SETTINGS_STATUS: return "alma_settings?";
+    case ALMA_DIAG_PORTAL_STATUS: return "alma_portal?";
+    case ALMA_DIAG_RITUAL_STATUS: return "alma_ritual?";
+    case ALMA_DIAG_RITUAL_GOODNIGHT: return "alma_ritual=goodnight";
+    case ALMA_DIAG_RITUAL_WAKE: return "alma_ritual=wake";
+    case ALMA_DIAG_RITUAL_SKIP: return "alma_ritual=skip";
+    case ALMA_DIAG_SPINNER_STATUS: return "alma_spinner?";
+    case ALMA_DIAG_SPINNER_OPEN: return "alma_spinner=open";
+    case ALMA_DIAG_SPINNER_CLOSE: return "alma_spinner=close";
+    case ALMA_DIAG_SPINNER_SPIN: return "alma_spinner=spin:RPM";
+    case ALMA_DIAG_SPINNER_RESET: return "alma_spinner=reset-best";
+    case ALMA_DIAG_INTENT_STATUS: return "alma_intentions?";
+    case ALMA_DIAG_INTENT_OPEN: return "alma_intentions=open";
+    case ALMA_DIAG_INTENT_CLOSE: return "alma_intentions=close";
+    case ALMA_DIAG_INTENT_BREATHE: return "alma_intentions=breathe";
+    case ALMA_DIAG_INTENT_DONE: return "alma_intentions=done";
+    case ALMA_DIAG_INTENT_TICK: return "alma_intentions=tick:N";
     default: return "none";
     }
 }
@@ -139,7 +192,8 @@ static void alma_register_commands(cJSON *commands)
                 "Alma remote diagnostics: firmware version, uptime, Wi-Fi SSID and "
                 "signal, heap, her four needs, mood, sleeping, growth stage and age, "
                 "current outfit, the weather module's last fetch result and its age, "
-                "and the wireless-update state. No parameters. Use this first when "
+                "battery percentage/millivolts/charging/level, the settings portal "
+                "URL, and the wireless-update state. No parameters. Use this first when "
                 "something about Alma looks wrong on the device.",
                 nullptr, nullptr);
     cJSON *required = cJSON_CreateObject();
@@ -205,6 +259,34 @@ static bool alma_invoke(const char *command, cJSON *params,
             break;
         case ALMA_DIAG_UPDATE_STATUS: case ALMA_DIAG_UPDATE_CHECK: case ALMA_DIAG_UPDATE_INSTALL:
             handled = alma_update_console(line);
+            break;
+        case ALMA_DIAG_BATTERY_STATUS:
+            handled = alma_battery_console(line);
+            break;
+        case ALMA_DIAG_SLEEP_STATUS: case ALMA_DIAG_SLEEP_SLEEP: case ALMA_DIAG_SLEEP_WAKE:
+            handled = alma_sleep_console(line);
+            break;
+        case ALMA_DIAG_SETTINGS_STATUS:
+            handled = alma_settings_console(line);
+            break;
+        case ALMA_DIAG_RITUAL_STATUS: case ALMA_DIAG_RITUAL_GOODNIGHT:
+        case ALMA_DIAG_RITUAL_WAKE: case ALMA_DIAG_RITUAL_SKIP:
+            handled = alma_ritual_console(line);
+            break;
+        case ALMA_DIAG_SPINNER_STATUS: case ALMA_DIAG_SPINNER_OPEN:
+        case ALMA_DIAG_SPINNER_CLOSE: case ALMA_DIAG_SPINNER_SPIN:
+        case ALMA_DIAG_SPINNER_RESET:
+            handled = alma_spinner_console(line);
+            break;
+        case ALMA_DIAG_INTENT_STATUS: case ALMA_DIAG_INTENT_OPEN:
+        case ALMA_DIAG_INTENT_CLOSE: case ALMA_DIAG_INTENT_BREATHE:
+        case ALMA_DIAG_INTENT_DONE: case ALMA_DIAG_INTENT_TICK:
+            handled = alma_intentions_console(line);
+            break;
+        case ALMA_DIAG_PORTAL_STATUS:
+            // No console handler: the fresh status below already carries
+            // portal_url. (The portal itself is a web page, not a console.)
+            handled = true;
             break;
         default:
             break;

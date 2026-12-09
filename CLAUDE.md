@@ -66,7 +66,7 @@ Install tools only with the user's approval.
 - Phase 3 (flash, pair, test): flashed unmodified Muse firmware 2026-12-08; boots, mic self-test OK, BLE advertising for setup. Paired and connected 2026-12-08 09:16, spoken replies working by 09:22. Device went offline 09:44 (lost Wi-Fi, "Set up Wi-Fi" screen), reconnected 10:17 after Wi-Fi re-setup via Bluetooth. Firmware `1.0.0+g69256cc9`, Wi-Fi "Hyperoptic Fibre D903 2.4". Scripts: scripts/{build,flash,set-token,monitor,restore-factory}.sh
 - Firmware 0.1.x: signed OTA working (see Wireless updates below).
 - Next: Alma — see `prompts/alma-prompt.md` (permanent avatar, weather outfits, Tamagotchi MVP), then `prompts/alma-followup-prompts.md` (games/growth, proactive, wireless updates), one prompt at a time.
-- Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval.
+- Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval. **Battery/sleep foundations (v0.2.7, unreleased, not pushed yet):** see "Technical foundations" below and `docs/alma-foundations.md`. No battery is fitted; the code degrades gracefully (reports "none") and never assumes a cell. **Sleepy/wake rituals (same unreleased v0.2.7, local branch `alma-rituals`):** goodnight wind-down (sleepy face, line, soft original 3-note lullaby, then light sleep) and morning wake greeting, configurable in the portal; see `docs/alma-rituals.md`. The firmware cannot make Alma speak a line on its own — ritual words are on screen, and Muse says them out loud (prompts updated to match). **Fidget spinner game (same unreleased v0.2.7, local branch `alma-fidget-spinner`):** first game — hold Alma's face ~1 s to open a 3-lobed pixel-art spinner, flick to spin (real physics, RPM readout, best in NVS), a ≥300 RPM spin earns happiness +3 / energy −1, soft tick sound, X / Sleep / 60 s idle / falling asleep to exit; settings v3 adds game + sound toggles in the portal; see `docs/alma-fidget-spinner.md`. **Morning intentions mind coach (same unreleased v0.2.7, local branch `alma-morning-intentions`):** after the wake greeting, in the gentle-wake window 06:00–10:00, Alma prompts "What are your top 3 intentions today?" once a day; Ana speaks them via the normal voice path, Muse (cloud) repeats them back, ticks them on screen (`alma_intentions=tick:N` / `=done` over the console) and turns them into Google Calendar focus blocks for that day — Alma cannot read or write the calendar herself. Journal prompt + 2-minute breathing (circle grows/shrinks, soft tones, skippable); settings v4 adds intentions / breathing / journal toggles in the portal; no streaks, kind about missed days; see `docs/alma-morning-intentions.md` and `prompts/alma-daily-routine.md` §2. The 06:00 chat cron `alma-morning-intentions` is the stopgap until this firmware is installed — do not change or delete it.
 
 ## Wireless updates (OTA), built 2026-12-08
 - Reuses the SDK's own `ota_start()` (HTTPS only, chip/model/version checks, RSA signature against the key of the
@@ -145,5 +145,41 @@ Install tools only with the user's approval.
   once and dispatch correctly). What still needs the Mac Mini: USB recovery for a device that will not boot at all
   (bootloader/partition damage); everything else — build, release, OTA, debugging — is now phone/cloud only.
 - Console tests: `>alma_pet?`, `>alma_pet=feed|pet|sleep|wake|ff:MIN|set:H,P,E,L|outfit:N`.
-- Not done yet: games (fidget spinner etc.), accessories-with-use, evening wind-down dimming.
+- Not done yet: accessories-with-use, evening wind-down dimming. Fidget spinner is built (local branch `alma-fidget-spinner`, unreleased); morning intentions mind coach is built (local branch `alma-morning-intentions`, unreleased); pinball and puzzle are still to come.
   Screen appearance of outfits not yet reviewed by Ana.
+
+## Technical foundations (v0.2.7, unreleased — prepared 2026-12-09, NOT pushed, NOT tagged)
+Full detail in `docs/alma-foundations.md`. Host-tested (`bash tests/run_tests.sh`); the
+ESP-only parts (portal server, battery/sleep glue) still need a real build + board test.
+- **Battery + sleep** (`firmware/src/alma_battery.[ch]`, `alma_sleep.[ch]`): polls the
+  SDK's AXP2101 state every 10 s; `alma.status` gains a `battery …` line and the
+  remote payload gains `batt_pct/mv/charging/present/level`. Levels: warn ≤15%
+  (hint), low ≤10% (sleep to stretch charge), critical ≤3300 mV for 5 consecutive
+  readings or ≤5% with no voltage (save state, clean power-off) — on battery only,
+  never on USB, never with no cell fitted. **Light sleep, not deep sleep** (deep
+  sleep loses RAM/Wi-Fi/session and breaks the OTA 5-minute verify window).
+  Pet sleep and screen sleep are synced in `alma_pet_set_sleeping()` only. Wake:
+  touch/buttons via the SDK, plus poll-based wake-on-pickup (gravity vector jumps
+  >350 mg, default, adjustable 100–1000 mg) — the QMI8658 driver disables interrupt
+  routing, so there is no verified IMU interrupt wake source. A slow tilt does not
+  wake her; flip-to-tumble is unchanged. s3-18 now sets `battery_shutdown_mv = 3300`
+  (was 0 = no automatic shutdown). Runtime figures are planning estimates only
+  (150 mA → 1200 mAh ~6.4 h; 200 mA → ~4.8 h); no discharge measurement exists yet.
+- **Settings portal** (`firmware/src/alma_settings.[ch]`, `alma_portal.[ch]`): a
+  small local web page on Alma's Wi-Fi (`http://<ip>/`, IP from `alma.status` /
+  `>alma_portal?`), LAN-only, optional 4-digit PIN (never logged, never in JSON).
+  Chosen over BLE because Muse BLE is setup-only in this SDK (no settings
+  characteristic); BLE provisioning is untouched. Persisted in NVS namespace
+  "alma", key "settings": brightness, volume, screen-sleep timeout, quiet hours,
+  weather lat/lon, outfit override, tap gestures on/off, pickup sensitivity, PIN.
+  Defaults match current behaviour; timezone stays Europe/London. Remote read:
+  `>alma_settings?` (never the PIN); settings cannot be changed remotely.
+- **OTA safeguards + CI** (`firmware/src/alma_manifest.[ch]`,
+  `scripts/check-manifest.py`): a manifest gate before any download — SHA-256
+  must be 64 hex chars, size >0 and ≤4 MiB slot, board must match, URL must stay
+  under this repo's releases, version strictly newer (no silent downgrade).
+  Enforced on the device, in `build-alma.sh`, and in CI. The workflow now has a
+  `host-tests` job (`needs: host-tests` gates the firmware build) plus a
+  post-build manifest/version check. Release flow: push to main (build only) →
+  tag v0.2.7 only when Ana approves → verify the release → install via
+  Settings → About → Check for update → verify via `alma.status`.

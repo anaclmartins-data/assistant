@@ -1,7 +1,10 @@
 name: firmware
 
-# - push to main:      build only (throwaway key if no secret), proves the firmware compiles. Nothing is published.
-# - tag push v*:       build, sign with the real key and publish that tag's release.
+# - push to main:      host tests, then build only (throwaway key if no secret), proves the firmware compiles. Nothing is published.
+# - tag push v*:       host tests, then build, sign with the real key and publish that tag's release.
+# Host tests (tests/run_tests.sh) run first and gate the build: a bad OTA
+# manifest, an oversized image or a version regression fails the run before
+# any firmware is built. See docs/alma-foundations.md for the release flow.
 # - "Run workflow":    from the Actions tab / GitHub mobile. Optional version (X.Y.Z); blank = next patch number.
 #                      Builds, signs, tags and publishes. Needs the ALMA_SIGNING_KEY repository secret.
 on:
@@ -26,8 +29,21 @@ env:
   IDF_VERSION: v6.0.3
 
 jobs:
+  # Host tests first: pure-C tests for the weather parser, diagnostics,
+  # battery thresholds, sleep/wake, settings, OTA manifest and the
+  # build-time manifest checker. No ESP-IDF, no board. Runs on every push
+  # and tag; the firmware build waits for it (fail fast on a bad manifest,
+  # an oversized image or a version regression).
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: bash tests/run_tests.sh
+
   build:
     runs-on: ubuntu-latest
+    needs: host-tests
     env:
       GH_TOKEN: ${{ github.token }}
       HAVE_KEY: ${{ secrets.ALMA_SIGNING_KEY != '' }}
@@ -102,6 +118,26 @@ jobs:
 
       - name: Build
         run: bash scripts/build-alma.sh "${{ steps.ver.outputs.version }}"
+
+      # OTA safeguard, second layer: the manifest the build wrote must
+      # describe this exact image (SHA-256 + size recomputed from the file),
+      # the image must fit the 4 MiB OTA slot, and the version must be newer
+      # than the latest published release. build-alma.sh already runs the
+      # same check; this step repeats it in CI so a skipped build step
+      # cannot publish a bad release.
+      - name: Verify release manifest and version
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.version }}"
+          ls dist/
+          python3 scripts/check-manifest.py dist/manifest.json dist/*.bin "$V"
+          if [ "${{ steps.ver.outputs.publish }}" = "true" ]; then
+            last=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+            if [ -n "$last" ]; then
+              top=$(printf '%s\n%s\n' "${last#v}" "$V" | sort -V | tail -1)
+              { [ "$top" = "$V" ] && [ "${last#v}" != "$V" ]; } || { echo "::error::$V is not newer than the latest release $last"; exit 1; }
+            fi
+          fi
 
       - name: Check the signing key is the one the boards trust
         if: env.HAVE_KEY == 'true'

@@ -24,6 +24,48 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_update?")) return ALMA_DIAG_UPDATE_STATUS;
     if (exact(line, "alma_update=check")) return ALMA_DIAG_UPDATE_CHECK;
     if (exact(line, "alma_update=install")) return ALMA_DIAG_UPDATE_INSTALL;
+    if (exact(line, "alma_battery?")) return ALMA_DIAG_BATTERY_STATUS;
+    if (exact(line, "alma_sleep?")) return ALMA_DIAG_SLEEP_STATUS;
+    if (exact(line, "alma_sleep=sleep")) return ALMA_DIAG_SLEEP_SLEEP;
+    if (exact(line, "alma_sleep=wake")) return ALMA_DIAG_SLEEP_WAKE;
+    if (exact(line, "alma_settings?")) return ALMA_DIAG_SETTINGS_STATUS;
+    if (exact(line, "alma_portal?")) return ALMA_DIAG_PORTAL_STATUS;
+    if (exact(line, "alma_ritual?")) return ALMA_DIAG_RITUAL_STATUS;
+    if (exact(line, "alma_ritual=goodnight")) return ALMA_DIAG_RITUAL_GOODNIGHT;
+    if (exact(line, "alma_ritual=wake")) return ALMA_DIAG_RITUAL_WAKE;
+    if (exact(line, "alma_ritual=skip")) return ALMA_DIAG_RITUAL_SKIP;
+    if (exact(line, "alma_spinner?")) return ALMA_DIAG_SPINNER_STATUS;
+    if (exact(line, "alma_spinner=open")) return ALMA_DIAG_SPINNER_OPEN;
+    if (exact(line, "alma_spinner=close")) return ALMA_DIAG_SPINNER_CLOSE;
+    if (exact(line, "alma_spinner=reset-best")) return ALMA_DIAG_SPINNER_RESET;
+    if (exact(line, "alma_intentions?")) return ALMA_DIAG_INTENT_STATUS;
+    if (exact(line, "alma_intentions=open")) return ALMA_DIAG_INTENT_OPEN;
+    if (exact(line, "alma_intentions=close")) return ALMA_DIAG_INTENT_CLOSE;
+    if (exact(line, "alma_intentions=breathe")) return ALMA_DIAG_INTENT_BREATHE;
+    if (exact(line, "alma_intentions=done")) return ALMA_DIAG_INTENT_DONE;
+    // "alma_intentions=tick:N" — exactly one digit, 1..3, nothing after it.
+    const char ti[] = "alma_intentions=tick:";
+    size_t tn = sizeof(ti) - 1;
+    if (strncmp(line, ti, tn) == 0 && line[tn] >= '1' && line[tn] <= '3' && line[tn + 1] == '\0') {
+        if (outfit) *outfit = line[tn] - '0';
+        return ALMA_DIAG_INTENT_TICK;
+    }
+    // "alma_spinner=spin:RPM" — 1..4 digits, nothing after them, 1..1719.
+    const char sp[] = "alma_spinner=spin:";
+    size_t sn = sizeof(sp) - 1;
+    if (strncmp(line, sp, sn) == 0) {
+        size_t digits = 0;
+        int value = 0;
+        for (const char *p = line + sn; *p; p++) {
+            if (*p < '0' || *p > '9' || digits >= 4) return ALMA_DIAG_NONE;
+            value = value * 10 + (*p - '0');
+            digits++;
+        }
+        if (digits == 0) return ALMA_DIAG_NONE;
+        if (value < 1 || value > ALMA_DIAG_SPINNER_MAX_RPM) return ALMA_DIAG_NONE;
+        if (outfit) *outfit = value;
+        return ALMA_DIAG_SPINNER_SPIN;
+    }
     // "alma_pet=outfit:N" — exactly one digit, 0..6, nothing after it.
     const char p[] = "alma_pet=outfit:";
     size_t n = sizeof(p) - 1;
@@ -48,6 +90,16 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
         snprintf(buf, cap, "no status");
         return;
     }
+    // Battery line: "none (no battery)" with no cell, otherwise e.g.
+    // "72% 4120mV charging no (ok)". The level comes from the caller.
+    char battery_line[64];
+    if (s->batt_pct < 0 && s->batt_mv <= 0) {
+        snprintf(battery_line, sizeof(battery_line), "none (no battery)");
+    } else {
+        snprintf(battery_line, sizeof(battery_line), "%d%% %dmV charging %s (%s)",
+                 s->batt_pct, s->batt_mv, s->batt_charging ? "yes" : "no",
+                 s->batt_level ? s->batt_level : "?");
+    }
     // One fact per line, in a fixed order, so a human (or Muse) can scan it
     // and so a missing field is obvious rather than silently absent.
     snprintf(buf, cap,
@@ -57,8 +109,13 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "heap free %u largest %u\n"
              "needs hunger %u happy %u energy %u health %u\n"
              "mood %s sleeping %s stage %s age %umin\n"
+             "ritual %s\n"
+             "spinner best %u rpm %s\n"
+             "intentions %s %d/3 ticks\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
+             "battery %s\n"
+             "portal %s\n"
              "update state %d %s",
              s->version ? s->version : "?",
              (unsigned)s->uptime_s,
@@ -71,9 +128,14 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              s->sleeping ? "yes" : "no",
              s->stage ? s->stage : "?",
              (unsigned)s->age_min,
+             s->ritual_state ? s->ritual_state : "idle",
+             (unsigned)s->spinner_best_rpm, s->spinner_open ? "(open)" : "(closed)",
+             s->intentions_state ? s->intentions_state : "idle", s->intentions_ticks,
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,
+             battery_line,
+             (s->portal_url && s->portal_url[0]) ? s->portal_url : "not connected",
              s->update_state,
              (s->update_msg && s->update_msg[0]) ? s->update_msg : "");
 }

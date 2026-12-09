@@ -1,6 +1,9 @@
 // Alma signed OTA: reuses the SDK's ota_start() for the download, version gate, chip/model checks, RSA
 // signature (against the key of the RUNNING app) and rollback. This file only adds: where to look
-// (GitHub Releases of ALMA_REPO), a manifest naming the board, and a URL allow-list.
+// (GitHub Releases of ALMA_REPO), a manifest naming the board, and a URL allow-list — plus the
+// manifest gate (alma_manifest.c): SHA-256 format, image size vs the 4 MiB OTA slot, board match
+// and strict version-newer checks, all BEFORE any download starts. The SDK's own checks still
+// run as well; this gate is an extra layer, not a replacement.
 #include "alma_update.h"
 
 #include <stdarg.h>
@@ -9,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cJSON.h"
+#include "alma_manifest.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
@@ -37,6 +40,8 @@ static alma_upd_state_t s_state = ALMA_UPD_IDLE;
 static char s_msg[96] = "";
 static char s_url[256] = "";       // image URL from the last check
 static char s_version[32] = "";
+static char s_sha256[ALMA_MANIFEST_SHA_LEN + 1] = "";  // manifest SHA-256 of the offered image
+static uint32_t s_size;           // manifest size of the offered image, 0 = unknown
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_running;                 // a check task exists (manual or background)
 static esp_timer_handle_t s_bg_timer;  // background check: ~2 min after boot, then daily
@@ -72,13 +77,18 @@ static bool busy(void) {
     return st == ALMA_UPD_CHECKING || st == ALMA_UPD_INSTALLING;
 }
 
-// Numeric X.Y.Z compare; anything after the third number ("+g1234.dirty") is ignored. >0: a newer than b.
-static int ver_cmp(const char *a, const char *b) {
-    long x[3] = {0}, y[3] = {0};
-    sscanf(a, "%ld.%ld.%ld", &x[0], &x[1], &x[2]);
-    sscanf(b, "%ld.%ld.%ld", &y[0], &y[1], &y[2]);
-    for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] > y[i] ? 1 : -1;
-    return 0;
+// The manifest gate (alma_manifest.c, host-tested): version/board/URL/
+// SHA-256/size are all validated BEFORE anything is downloaded. The SDK's
+// own updater then still does its checks (chip/model/version/RSA signature
+// against the running app's key, and the 5-minute rollback window) — this
+// gate is an extra layer in front of it, not a replacement. In particular
+// the size check refuses an image bigger than the 4 MiB OTA slot, and the
+// version check refuses a downgrade or a reinstall of the same version,
+// so a bad or stale manifest can never start a download.
+static bool manifest_gate(const char *body, const char *running, alma_manifest_t *out, char *err, size_t err_cap)
+{
+    return alma_manifest_validate(body, running, BOARD_ID, ASSET_PFX,
+                                  ALMA_OTA_SLOT_SIZE, out, err, err_cap);
 }
 
 typedef struct { char buf[BODY_MAX]; size_t len; } body_t;
@@ -120,27 +130,30 @@ static void check_task(void *arg) {
         else set_state(ALMA_UPD_FAILED, "no release info (%s, HTTP %d)", esp_err_to_name(err), status);
         goto out;
     }
-    cJSON *root = cJSON_Parse(b->buf);
-    const cJSON *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
-    const cJSON *board = cJSON_GetObjectItemCaseSensitive(root, "board");
-    const cJSON *url = cJSON_GetObjectItemCaseSensitive(root, "url");
-    if (!cJSON_IsString(ver) || !cJSON_IsString(board) || !cJSON_IsString(url)) {
-        set_state(ALMA_UPD_FAILED, "bad release info");
-    } else if (strcmp(board->valuestring, BOARD_ID) != 0) {
-        set_state(ALMA_UPD_FAILED, "release is for another board");
-    } else if (strncmp(url->valuestring, ASSET_PFX, strlen(ASSET_PFX)) != 0 || strlen(url->valuestring) >= sizeof(s_url)
-               || strlen(ver->valuestring) >= sizeof(s_version)) {
-        set_state(ALMA_UPD_FAILED, "release URL not allowed");
-    } else if (ver_cmp(ver->valuestring, running) <= 0) {
+    // The manifest gate runs before anything is downloaded. A manifest
+    // that is not newer than the running version is not an error — it just
+    // means "up to date" — so that case is checked first, and every other
+    // failure (wrong board, bad URL, bad SHA-256, oversized image) is a
+    // FAILED state with the reason in the message.
+    alma_manifest_t m;
+    char merr[96];
+    if (!alma_manifest_parse(b->buf, &m, merr, sizeof(merr))) {
+        set_state(ALMA_UPD_FAILED, "bad release info (%s)", merr);
+    } else if (alma_manifest_ver_cmp(m.version, running) <= 0) {
         set_state(ALMA_UPD_UP_TO_DATE, "up to date (%s)", running);
+    } else if (!manifest_gate(b->buf, running, &m, merr, sizeof(merr))) {
+        set_state(ALMA_UPD_FAILED, "%s", merr);
+    } else if (strlen(m.url) >= sizeof(s_url) || strlen(m.version) >= sizeof(s_version)) {
+        set_state(ALMA_UPD_FAILED, "release info too long");
     } else {
         taskENTER_CRITICAL(&s_lock);
-        snprintf(s_url, sizeof(s_url), "%s", url->valuestring);
-        snprintf(s_version, sizeof(s_version), "%s", ver->valuestring);
+        snprintf(s_url, sizeof(s_url), "%s", m.url);
+        snprintf(s_version, sizeof(s_version), "%s", m.version);
+        snprintf(s_sha256, sizeof(s_sha256), "%s", m.sha256);
+        s_size = m.size;
         taskEXIT_CRITICAL(&s_lock);
-        set_state(ALMA_UPD_AVAILABLE, "%s available", ver->valuestring);
+        set_state(ALMA_UPD_AVAILABLE, "%s available (%u bytes)", m.version, (unsigned)m.size);
     }
-    cJSON_Delete(root);
 out:
     free(b);
     taskENTER_CRITICAL(&s_lock); s_running = false; taskEXIT_CRITICAL(&s_lock);
@@ -223,7 +236,14 @@ bool alma_update_console(const char *line) {
     else if (strcmp(a, "?") != 0) return false;
     char m[sizeof(s_msg)];
     alma_upd_state_t st = alma_update_state(m, sizeof(m));
+    char sha[sizeof(s_sha256)];
+    uint32_t size;
+    taskENTER_CRITICAL(&s_lock);
+    snprintf(sha, sizeof(sha), "%s", s_sha256);
+    size = s_size;
+    taskEXIT_CRITICAL(&s_lock);
     printf("@alma_update %s state=%d running=%s msg=%s\n", ok ? "ok" : "busy", (int)st, esp_app_get_description()->version, m);
+    if (st == ALMA_UPD_AVAILABLE) printf("@alma_update offered sha256=%.12s... size=%u\n", sha, (unsigned)size);
     fflush(stdout);
     return true;
 }

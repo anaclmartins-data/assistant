@@ -1,6 +1,7 @@
 // Alma weather -> outfit. Free Open-Meteo API, no key, no account, no paid
-// service: https://api.open-meteo.com/v1/forecast?latitude=51.5&longitude=-0.12
-// &current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%2FLondon
+// service. Location (latitude/longitude) comes from settings (defaults
+// London 51.5, -0.12, timezone Europe/London); the fetch URL is built from
+// it at fetch time in alma_weather.c.
 // Fetched every 30 minutes when Wi-Fi is up. Any failure keeps the previous
 // outfit; nothing here ever blocks voice. Mapping (first match wins):
 //   snow codes 71,73,75,77,85,86            -> snow

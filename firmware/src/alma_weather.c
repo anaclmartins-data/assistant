@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "alma_settings.h"
+
 #ifndef ALMA_WEATHER_HOST_TEST
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -17,7 +19,11 @@
 #include "freertos/task.h"
 #endif
 
-#define WEATHER_URL "https://api.open-meteo.com/v1/forecast?latitude=51.5&longitude=-0.12&current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%2FLondon"
+// Location comes from settings (defaults London 51.5, -0.12); the timezone
+// stays Europe/London — a lat/lon outside the UK would fetch the right
+// temperatures but label the night window in London time, so the settings
+// page says London. A proper timezone setting is future work, not this one.
+#define WEATHER_URL_FMT "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%%2FLondon"
 #define BODY_MAX 2048
 
 #ifndef ALMA_WEATHER_HOST_TEST
@@ -155,8 +161,11 @@ static void fetch_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
+    alma_settings_t st = alma_settings_get();
+    char url[192];
+    snprintf(url, sizeof(url), WEATHER_URL_FMT, (double)st.lat, (double)st.lon);
     esp_http_client_config_t cfg = {
-        .url = WEATHER_URL,
+        .url = url,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .event_handler = on_http,
         .user_data = b,
@@ -185,6 +194,11 @@ static void fetch_task(void *arg)
     if (v.sleeping) {
         /* Sleeping already forces the night outfit in alma_pet.c. */
         snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f (sleeping, night kept)", temp, code, wind);
+        goto out;
+    }
+    if (st.outfit_override >= 0) {
+        /* A forced outfit from the settings portal wins over the weather. */
+        snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f (outfit forced %d)", temp, code, wind, st.outfit_override);
         goto out;
     }
     alma_outfit_t outfit = alma_weather_outfit(temp, code, wind, alma_pet_quiet_hours());
@@ -237,7 +251,8 @@ void alma_weather_init(void)
     esp_timer_handle_t first = NULL;
     const esp_timer_create_args_t fa = { .callback = timer_cb, .name = "alma_wx1" };
     if (esp_timer_create(&fa, &first) == ESP_OK) esp_timer_start_once(first, 60LL * 1000000);
-    ESP_LOGI(TAG, "ready: Open-Meteo London, every 30 min");
+    alma_settings_t st = alma_settings_get();
+    ESP_LOGI(TAG, "ready: Open-Meteo %.4f,%.4f, every 30 min", (double)st.lat, (double)st.lon);
 }
 
 bool alma_weather_console(const char *line)

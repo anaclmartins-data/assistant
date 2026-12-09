@@ -3,6 +3,7 @@
 //   gcc -Wall -Wextra -Werror -DALMA_WEATHER_HOST_TEST -I firmware/src firmware/src/alma_diag.c firmware/src/alma_weather.c tests/alma_diag_test.c -o /tmp/alma_diag_test && /tmp/alma_diag_test
 // (alma_weather.c is compiled too, to prove the new getter still builds in
 // host-test mode; its ESP-only parts are excluded there.)
+// Run the whole suite with: bash tests/run_tests.sh
 #include <stdio.h>
 #include <string.h>
 #include "alma_diag.h"
@@ -26,6 +27,12 @@ int main(void)
     CHECK(alma_diag_parse("alma_update?", &o) == ALMA_DIAG_UPDATE_STATUS, "update status");
     CHECK(alma_diag_parse("alma_update=check", &o) == ALMA_DIAG_UPDATE_CHECK, "update check");
     CHECK(alma_diag_parse("alma_update=install", &o) == ALMA_DIAG_UPDATE_INSTALL, "update install");
+    CHECK(alma_diag_parse("alma_battery?", &o) == ALMA_DIAG_BATTERY_STATUS, "battery status");
+    CHECK(alma_diag_parse("alma_sleep?", &o) == ALMA_DIAG_SLEEP_STATUS, "sleep status");
+    CHECK(alma_diag_parse("alma_sleep=sleep", &o) == ALMA_DIAG_SLEEP_SLEEP, "sleep sleep");
+    CHECK(alma_diag_parse("alma_sleep=wake", &o) == ALMA_DIAG_SLEEP_WAKE, "sleep wake");
+    CHECK(alma_diag_parse("alma_settings?", &o) == ALMA_DIAG_SETTINGS_STATUS, "settings status");
+    CHECK(alma_diag_parse("alma_portal?", &o) == ALMA_DIAG_PORTAL_STATUS, "portal status");
     // Outfit: only one digit, 0..6, nothing after it.
     CHECK(alma_diag_parse("alma_pet=outfit:3", &o) == ALMA_DIAG_PET_OUTFIT && o == 3, "outfit 3 -> cold");
     CHECK(alma_diag_parse("alma_pet=outfit:0", &o) == ALMA_DIAG_PET_OUTFIT && o == 0, "outfit 0");
@@ -41,6 +48,9 @@ int main(void)
     CHECK(alma_diag_parse("alma_pet=ff:60", &o) == ALMA_DIAG_NONE, "fast-forward refused remotely");
     CHECK(alma_diag_parse("alma_update=url:https://example.com/x.bin", &o) == ALMA_DIAG_NONE, "update url refused");
     CHECK(alma_diag_parse("alma_handle=tumble", &o) == ALMA_DIAG_NONE, "handle refused remotely");
+    CHECK(alma_diag_parse("alma_sleep=deep", &o) == ALMA_DIAG_NONE, "sleep deep refused (no deep sleep)");
+    CHECK(alma_diag_parse("alma_settings=brightness=80", &o) == ALMA_DIAG_NONE, "settings write refused remotely (portal only)");
+    CHECK(alma_diag_parse("alma_battery=100", &o) == ALMA_DIAG_NONE, "battery write refused");
     CHECK(alma_diag_parse("rm -rf /", &o) == ALMA_DIAG_NONE, "shell refused");
     CHECK(alma_diag_parse("", &o) == ALMA_DIAG_NONE, "empty refused");
     CHECK(alma_diag_parse(NULL, &o) == ALMA_DIAG_NONE, "NULL refused");
@@ -60,6 +70,8 @@ int main(void)
         .mood = "normal", .sleeping = false, .stage = "Baby", .age_min = 500,
         .outfit = 0, .weather_last = "fetch failed, HTTP 0", .weather_age_s = 120,
         .update_state = 2, .update_msg = "up to date",
+        .batt_pct = -1, .batt_mv = 0, .batt_charging = false, .batt_level = "none",
+        .portal_url = "http://192.168.1.23/",
     };
     char buf[1024];
     alma_diag_format_status(buf, sizeof(buf), &s);
@@ -70,6 +82,19 @@ int main(void)
     CHECK(strstr(buf, "outfit none (0)") != NULL, "status has outfit none");
     CHECK(strstr(buf, "weather fetch failed, HTTP 0 (age 120s)") != NULL, "status has failed fetch");
     CHECK(strstr(buf, "update state 2 up to date") != NULL, "status has update state");
+    CHECK(strstr(buf, "battery none (no battery)") != NULL, "status has no-battery line");
+    CHECK(strstr(buf, "portal http://192.168.1.23/") != NULL, "status has portal URL");
+    // Battery fitted: percentage, voltage, charging, level.
+    s.batt_pct = 72; s.batt_mv = 4120; s.batt_charging = false; s.batt_level = "ok";
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "battery 72% 4120mV charging no (ok)") != NULL, "status has battery line");
+    s.batt_pct = 9; s.batt_mv = 3550; s.batt_charging = false; s.batt_level = "low";
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "battery 9% 3550mV charging no (low)") != NULL, "status has low-battery line");
+    s.batt_pct = 85; s.batt_mv = 4150; s.batt_charging = true; s.batt_level = "ok"; s.portal_url = "";
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "battery 85% 4150mV charging yes (ok)") != NULL, "status has charging line");
+    CHECK(strstr(buf, "portal not connected") != NULL, "status has no-portal line");
     // Never-fetched case.
     s.weather_last = "not fetched yet"; s.weather_age_s = -1; s.outfit = 3;
     alma_diag_format_status(buf, sizeof(buf), &s);

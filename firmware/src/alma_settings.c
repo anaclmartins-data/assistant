@@ -1,0 +1,329 @@
+// Alma settings. Pure logic at the top (host-tested), ESP-IDF NVS below.
+#include "alma_settings.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void alma_settings_defaults(alma_settings_t *s)
+{
+    if (!s) return;
+    memset(s, 0, sizeof(*s));
+    s->brightness = 100;
+    s->volume = 50;
+    s->sleep_timeout_s = 120;
+    s->quiet_start = 22;
+    s->quiet_end = 7;
+    s->lat = 51.5f;
+    s->lon = -0.12f;
+    s->outfit_override = -1;
+    s->tap_gestures = true;
+    s->imu_wake_mg = 350;
+    s->pin[0] = '\0';
+}
+
+static void set_err(char *err, size_t cap, const char *msg)
+{
+    if (err && cap) snprintf(err, cap, "%s", msg);
+}
+
+bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap)
+{
+    if (!s) {
+        set_err(err, err_cap, "no settings");
+        return false;
+    }
+    if (s->brightness < 10 || s->brightness > 100) { set_err(err, err_cap, "brightness must be 10..100"); return false; }
+    if (s->volume < 0 || s->volume > 100) { set_err(err, err_cap, "volume must be 0..100"); return false; }
+    if (s->sleep_timeout_s < 0 || s->sleep_timeout_s > 3600) { set_err(err, err_cap, "sleep_timeout_s must be 0..3600"); return false; }
+    if (s->quiet_start < 0 || s->quiet_start > 23) { set_err(err, err_cap, "quiet_start must be 0..23"); return false; }
+    if (s->quiet_end < 0 || s->quiet_end > 23) { set_err(err, err_cap, "quiet_end must be 0..23"); return false; }
+    if (s->quiet_start == s->quiet_end) { set_err(err, err_cap, "quiet_start and quiet_end must differ"); return false; }
+    if (s->lat < -90.0f || s->lat > 90.0f) { set_err(err, err_cap, "lat must be -90..90"); return false; }
+    if (s->lon < -180.0f || s->lon > 180.0f) { set_err(err, err_cap, "lon must be -180..180"); return false; }
+    if (s->outfit_override < -1 || s->outfit_override > 6) { set_err(err, err_cap, "outfit must be -1..6"); return false; }
+    if (s->imu_wake_mg < 100 || s->imu_wake_mg > 1000) { set_err(err, err_cap, "imu_wake_mg must be 100..1000"); return false; }
+    size_t pin_len = strlen(s->pin);
+    if (pin_len != 0 && pin_len != 4) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
+    for (size_t i = 0; i < pin_len; i++) {
+        if (s->pin[i] < '0' || s->pin[i] > '9') { set_err(err, err_cap, "pin must be digits only"); return false; }
+    }
+    return true;
+}
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+void alma_settings_sanitise(alma_settings_t *s)
+{
+    if (!s) return;
+    s->brightness = clampi(s->brightness, 10, 100);
+    s->volume = clampi(s->volume, 0, 100);
+    s->sleep_timeout_s = clampi(s->sleep_timeout_s, 0, 3600);
+    s->quiet_start = clampi(s->quiet_start, 0, 23);
+    s->quiet_end = clampi(s->quiet_end, 0, 23);
+    if (s->quiet_start == s->quiet_end) { s->quiet_start = 22; s->quiet_end = 7; }
+    if (s->lat < -90.0f || s->lat > 90.0f) s->lat = 51.5f;
+    if (s->lon < -180.0f || s->lon > 180.0f) s->lon = -0.12f;
+    s->outfit_override = clampi(s->outfit_override, -1, 6);
+    s->imu_wake_mg = clampi(s->imu_wake_mg, 100, 1000);
+    size_t pin_len = strnlen(s->pin, sizeof(s->pin));
+    if (pin_len != 0 && pin_len != 4) s->pin[0] = '\0';
+    for (size_t i = 0; i < pin_len && s->pin[0]; i++) {
+        if (s->pin[i] < '0' || s->pin[i] > '9') { s->pin[0] = '\0'; break; }
+    }
+    s->pin[sizeof(s->pin) - 1] = '\0';
+}
+
+bool alma_settings_quiet_hours(const alma_settings_t *s, int hour)
+{
+    if (!s || hour < 0 || hour > 23) return false;
+    if (s->quiet_start == s->quiet_end) return false;
+    if (s->quiet_start < s->quiet_end) return hour >= s->quiet_start && hour < s->quiet_end;
+    return hour >= s->quiet_start || hour < s->quiet_end;
+}
+
+// URL-decode one value in place (dst may alias src). "+" -> space, %XX -> byte.
+static void url_decode(char *dst, const char *src, size_t cap)
+{
+    size_t n = 0;
+    for (size_t i = 0; src[i] && n + 1 < cap; i++) {
+        if (src[i] == '+') {
+            dst[n++] = ' ';
+        } else if (src[i] == '%' && src[i + 1] && src[i + 2]) {
+            int hi = src[i + 1], lo = src[i + 2];
+            hi = hi >= 'a' ? hi - 'a' + 10 : hi >= 'A' ? hi - 'A' + 10 : hi - '0';
+            lo = lo >= 'a' ? lo - 'a' + 10 : lo >= 'A' ? lo - 'A' + 10 : lo - '0';
+            if (hi < 0 || hi > 15 || lo < 0 || lo > 15) { dst[n++] = src[i]; continue; }
+            dst[n++] = (char)(hi * 16 + lo);
+            i += 2;
+        } else {
+            dst[n++] = src[i];
+        }
+    }
+    dst[n] = '\0';
+}
+
+static bool parse_int(const char *v, int *out)
+{
+    if (!v || !*v) return false;
+    char *end = NULL;
+    long x = strtol(v, &end, 10);
+    if (!end || *end != '\0') return false;
+    *out = (int)x;
+    return true;
+}
+
+static bool parse_float(const char *v, float *out)
+{
+    if (!v || !*v) return false;
+    char *end = NULL;
+    double x = strtod(v, &end);
+    if (!end || *end != '\0') return false;
+    *out = (float)x;
+    return true;
+}
+
+static bool parse_bool(const char *v, bool *out)
+{
+    if (!strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on")) { *out = true; return true; }
+    if (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off")) { *out = false; return true; }
+    return false;
+}
+
+bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *err, size_t err_cap)
+{
+    if (!out) {
+        set_err(err, err_cap, "no settings");
+        return false;
+    }
+    alma_settings_t next = *out;
+    if (!query || !*query) return true;   // empty query: nothing changes
+    // Work on a copy; only commit to *out once the whole query validates.
+    // (Bounded: a longer query is rejected rather than truncated.)
+    if (strlen(query) >= 512) {
+        set_err(err, err_cap, "settings query too long");
+        return false;
+    }
+    char buf[512];
+    memcpy(buf, query, strlen(query) + 1);
+    char *save = NULL;
+    for (char *pair = strtok_r(buf, "&", &save); pair; pair = strtok_r(NULL, "&", &save)) {
+        char *eq = strchr(pair, '=');
+        if (!eq) {
+            set_err(err, err_cap, "bad setting (want key=value)");
+            return false;
+        }
+        *eq = '\0';
+        char key[32], val[64];
+        url_decode(key, pair, sizeof(key));
+        url_decode(val, eq + 1, sizeof(val));
+        int iv;
+        float fv;
+        bool bv;
+        if (!strcmp(key, "brightness")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "brightness must be a number"); return false; }
+            next.brightness = iv;
+        } else if (!strcmp(key, "volume")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "volume must be a number"); return false; }
+            next.volume = iv;
+        } else if (!strcmp(key, "sleep_timeout_s")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "sleep_timeout_s must be a number"); return false; }
+            next.sleep_timeout_s = iv;
+        } else if (!strcmp(key, "quiet_start")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "quiet_start must be a number"); return false; }
+            next.quiet_start = iv;
+        } else if (!strcmp(key, "quiet_end")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "quiet_end must be a number"); return false; }
+            next.quiet_end = iv;
+        } else if (!strcmp(key, "lat")) {
+            if (!parse_float(val, &fv)) { set_err(err, err_cap, "lat must be a number"); return false; }
+            next.lat = fv;
+        } else if (!strcmp(key, "lon")) {
+            if (!parse_float(val, &fv)) { set_err(err, err_cap, "lon must be a number"); return false; }
+            next.lon = fv;
+        } else if (!strcmp(key, "outfit")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "outfit must be a number"); return false; }
+            next.outfit_override = iv;
+        } else if (!strcmp(key, "tap_gestures")) {
+            if (!parse_bool(val, &bv)) { set_err(err, err_cap, "tap_gestures must be on/off"); return false; }
+            next.tap_gestures = bv;
+        } else if (!strcmp(key, "imu_wake_mg")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "imu_wake_mg must be a number"); return false; }
+            next.imu_wake_mg = iv;
+        } else if (!strcmp(key, "pin")) {
+            if (strlen(val) >= sizeof(next.pin)) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
+            memcpy(next.pin, val, strlen(val) + 1);
+        } else {
+            // Unknown keys are ignored (a newer/older portal than firmware).
+            continue;
+        }
+    }
+    if (!alma_settings_validate(&next, err, err_cap)) return false;
+    *out = next;
+    return true;
+}
+
+void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
+{
+    if (!buf || cap == 0) return;
+    alma_settings_t d;
+    alma_settings_defaults(&d);
+    if (!s) s = &d;
+    snprintf(buf, cap,
+             "{\"brightness\":%d,\"volume\":%d,\"sleep_timeout_s\":%d,"
+             "\"quiet_start\":%d,\"quiet_end\":%d,\"lat\":%.4f,\"lon\":%.4f,"
+             "\"outfit\":%d,\"tap_gestures\":%s,\"imu_wake_mg\":%d,\"pin_set\":%s}",
+             s->brightness, s->volume, s->sleep_timeout_s,
+             s->quiet_start, s->quiet_end, (double)s->lat, (double)s->lon,
+             s->outfit_override, s->tap_gestures ? "true" : "false",
+             s->imu_wake_mg, s->pin[0] ? "true" : "false");
+}
+
+#ifndef ALMA_SETTINGS_HOST_TEST
+/* ---------------------------------------------------------------------------
+ * ESP-IDF: NVS load/save + apply. Namespace "alma" (shared with the pet
+ * blob, key "pet"), key "settings". Stored blob: magic + version + struct.
+ * ------------------------------------------------------------------------- */
+#include "esp_log.h"
+#include "muse_settings.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+
+static const char *TAG = "alma.settings";
+static alma_settings_t s_settings;
+static bool s_loaded;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    alma_settings_t settings;
+} stored_t;
+
+static void apply(const alma_settings_t *s)
+{
+    // The SDK already persists brightness/volume/sleep timeout in its own
+    // NVS and notifies listeners (the UI follows the saved level). Alma
+    // only mirrors the values there; the rest is read live by consumers.
+    muse_settings_set_brightness(s->brightness);
+    muse_settings_set_volume(s->volume);
+    muse_settings_set_sleep_s(s->sleep_timeout_s);
+}
+
+static void save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("alma", NVS_READWRITE, &h) != ESP_OK) return;
+    stored_t st = { .magic = ALMA_SETTINGS_MAGIC, .version = ALMA_SETTINGS_VERSION, .settings = s_settings };
+    if (nvs_set_blob(h, "settings", &st, sizeof(st)) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+void alma_settings_init(void)
+{
+    alma_settings_defaults(&s_settings);
+    // Seed brightness/volume/sleep timeout from the SDK's current values so
+    // a first boot never clobbers what Ana already set in Settings.
+    s_settings.brightness = muse_settings_brightness();
+    s_settings.volume = muse_settings_volume();
+    s_settings.sleep_timeout_s = muse_settings_sleep_s();
+    nvs_flash_init();   // idempotent; the pet module does the same
+    nvs_handle_t h;
+    if (nvs_open("alma", NVS_READONLY, &h) == ESP_OK) {
+        stored_t st;
+        size_t n = sizeof(st);
+        if (nvs_get_blob(h, "settings", &st, &n) == ESP_OK && n == sizeof(st)
+            && st.magic == ALMA_SETTINGS_MAGIC && st.version == ALMA_SETTINGS_VERSION) {
+            s_settings = st.settings;
+            alma_settings_sanitise(&s_settings);
+        }
+        nvs_close(h);
+    }
+    s_loaded = true;
+    apply(&s_settings);
+    ESP_LOGI(TAG, "ready: brightness %d volume %d quiet %02d-%02d lat %.2f lon %.2f outfit %d taps %s pin %s",
+             s_settings.brightness, s_settings.volume, s_settings.quiet_start, s_settings.quiet_end,
+             (double)s_settings.lat, (double)s_settings.lon, s_settings.outfit_override,
+             s_settings.tap_gestures ? "on" : "off", s_settings.pin[0] ? "set" : "not set");
+}
+
+alma_settings_t alma_settings_get(void)
+{
+    if (!s_loaded) {
+        alma_settings_t d;
+        alma_settings_defaults(&d);
+        return d;
+    }
+    return s_settings;
+}
+
+bool alma_settings_set(const alma_settings_t *s, char *err, size_t err_cap)
+{
+    if (!s) {
+        if (err && err_cap) snprintf(err, err_cap, "no settings");
+        return false;
+    }
+    char msg[96];
+    if (!alma_settings_validate(s, msg, sizeof(msg))) {
+        if (err && err_cap) snprintf(err, err_cap, "%s", msg);
+        return false;
+    }
+    s_settings = *s;
+    save();
+    apply(&s_settings);
+    return true;
+}
+
+bool alma_settings_console(const char *line)
+{
+    static const char P[] = "alma_settings";
+    if (strncmp(line, P, sizeof(P) - 1) != 0) return false;
+    const char *a = line + sizeof(P) - 1;
+    if (strcmp(a, "?") != 0) return false;
+    alma_settings_t s = alma_settings_get();
+    char json[256];
+    alma_settings_to_json(&s, json, sizeof(json));
+    printf("@alma_settings %s\n", json);
+    fflush(stdout);
+    return true;
+}
+#endif /* ALMA_SETTINGS_HOST_TEST */

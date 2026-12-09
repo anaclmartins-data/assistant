@@ -1,3 +1,81 @@
+diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
+index 50cc1d4..a18cb57 100644
+--- a/esp32/components/muse/CMakeLists.txt
++++ b/esp32/components/muse/CMakeLists.txt
+@@ -83,6 +83,12 @@ if(CONFIG_MUSE_ENABLED)
+     if(CONFIG_MUSE_MOTION_GESTURES)
+         list(APPEND srcs "muse_motion.c" "muse_motion_core.c" "boards/qmi8658_motion.c")
+     endif()
++    # Alma: the s3-18 board's QMI8658 IMU, for flip-to-tumble (main/alma_handle.c).
++    # The SDK's lift-wake / face-down-quiet machinery stays OFF (it is
++    # 1.75C-only); only the QMI8658 driver itself is compiled in.
++    if(CONFIG_MUSE_BOARD_WAVESHARE_S3_18)
++        list(APPEND srcs "boards/qmi8658_motion.c")
++    endif()
+     if(CONFIG_MUSE_BOARD_SENSECAP_WATCHER OR CONFIG_MUSE_LATEST_REPLY)
+         list(APPEND srcs "muse_review.c")
+     endif()
+diff --git a/esp32/components/muse/boards/board_waveshare_s3_18.c b/esp32/components/muse/boards/board_waveshare_s3_18.c
+index 69c0569..85e5ae2 100644
+--- a/esp32/components/muse/boards/board_waveshare_s3_18.c
++++ b/esp32/components/muse/boards/board_waveshare_s3_18.c
+@@ -44,6 +44,12 @@
+ #include "muse_lcd_bands.h"
+ #include "muse_mem.h"
+ #include "muse_pmu.h"
++#include "qmi8658_motion.h"  /* Alma: IMU for flip-to-tumble (main/alma_handle.c) */
++
++static esp_err_t motion_enable(bool enable)
++{
++    return muse_qmi8658_enable(bsp_i2c_get_handle(), enable);
++}
+ 
+ static const char *TAG = "board";
+ 
+@@ -243,8 +249,14 @@ static const muse_board_t s_board = {
+     .audio_init = audio_init,
+     .mic_slot = 0,              /* one mic, on the left slot */
+     .poll_buttons = poll_buttons,
++    .motion_enable = motion_enable,
++    .motion_read = muse_qmi8658_read,
+     .read_power = muse_pmu_read_power,
+     .power_off = muse_pmu_power_off,
++    /* Alma: low-battery shutdown at 3300 mV (same as the other Waveshare
++     * AMOLED boards). Without this the SDK never powers off on a low cell:
++     * the field defaults to 0 = no automatic shutdown. */
++    .battery_shutdown_mv = 3300,
+ };
+ 
+ /* Home Link's app_main starts Muse with this board (main/main.c). */
+diff --git a/esp32/components/muse/muse_board.h b/esp32/components/muse/muse_board.h
+index 4fe79ec..65612d7 100644
+--- a/esp32/components/muse/muse_board.h
++++ b/esp32/components/muse/muse_board.h
+@@ -37,9 +37,9 @@ typedef uint8_t lv_align_t;
+ #include "muse_charge_dark.h"
+ #include "muse_charged.h"
+ #include "muse_state.h"
+-#if CONFIG_MUSE_MOTION_GESTURES
++/* Alma: unguarded - muse_board_t.motion_enable/read (below) need
++ * muse_motion_sample_t even when the 1.75C gesture machinery is off. */
+ #include "muse_motion_core.h"
+-#endif
+ #include "muse_board_win.h"   /* muse_board_t.draw_windows */
+ 
+ #ifdef __cplusplus
+@@ -260,9 +260,11 @@ typedef struct {
+     void (*wait_buttons)(int timeout_ms);
+ #if CONFIG_MUSE_MOTION_GESTURES
+     /* Owned by the input task; read returns ESP_ERR_NOT_FINISHED for no new sample. */
++#endif
++    /* Alma: the same two pointers, unguarded, so the s3-18 board can wire
++     * its QMI8658 in without enabling the 1.75C gesture machinery. */
+     esp_err_t (*motion_enable)(bool enable);
+     esp_err_t (*motion_read)(muse_motion_sample_t *out);
+-#endif
+     esp_err_t (*read_power)(muse_power_t *out);
+     /* What "charged" is for Display > Sleep when charged
+      * (muse_charged.h): MUSE_CHARGED_DONE where read_power fills charge_done
 diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
 index b5a9d44..d1819d6 100644
 --- a/esp32/components/muse/muse_settings_ui.c
@@ -56,7 +134,7 @@ index b5a9d44..d1819d6 100644
          set_text(s_about, w.ip);
      } else {
 diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
-index d3050f3..083a537 100644
+index d3050f3..a19ce58 100644
 --- a/esp32/components/muse/muse_ui.c
 +++ b/esp32/components/muse/muse_ui.c
 @@ -1052,9 +1052,12 @@ static void build_button_icons(lv_obj_t *face)
@@ -72,19 +150,19 @@ index d3050f3..083a537 100644
      if (!s_volume_swipe.claimed) {
          muse_state_make_happy();
  #if CONFIG_MUSE_AVATAR_SYNC
-@@ -2260,6 +2263,7 @@ static void build_screen(void)
-         lv_obj_align(seg, LV_ALIGN_CENTER, x, meter_y);
-         s_meter[i] = seg;
+@@ -2262,6 +2265,7 @@ static void build_screen(void)
      }
  
      build_answer(face, ring_in);
 +    alma_ui_build(face);   /* Alma: care row LAST, on top of the answer layer (fix: buttons were covered) */
  }
+ 
+ 
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..5443ff2 100644
+index 8ea7608..8925a08 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,12 @@ set(GADGET_SRCS
+@@ -38,6 +38,17 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -94,10 +172,23 @@ index 8ea7608..5443ff2 100644
 +    "alma_weather.c"
 +    "alma_handle.c"
 +    "alma_diag.c"
++    "alma_manifest.c"
++    "alma_battery.c"
++    "alma_sleep.c"
++    "alma_settings.c"
++    "alma_portal.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
-@@ -221,6 +224,11 @@ idf_component_register(
+@@ -72,6 +83,7 @@ set(GADGET_REQUIRES
+     esp_event
+     esp_netif
+     esp_http_client
++    esp_http_server   # Alma: settings web portal (main/alma_portal.c)
+     app_update
+     bootloader_support   # otadata entries (commit_pending_image)
+     esp_app_format
+@@ -221,6 +233,11 @@ idf_component_register(
      REQUIRES ${GADGET_REQUIRES}
  )
  
@@ -110,36 +201,42 @@ index 8ea7608..5443ff2 100644
  if(control_component)
      target_compile_definitions(${COMPONENT_LIB} PRIVATE
 diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
-index 1b75bc0..6d2b6b7 100644
+index 1b75bc0..0178c83 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
-@@ -48,6 +48,10 @@
+@@ -48,6 +48,13 @@
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
 +#include "alma_update.h"
++extern void alma_settings_init(void);
 +extern void alma_pet_init(void);
 +extern void alma_weather_init(void);
 +extern void alma_handle_init(void);
++extern void alma_battery_init(void);
++extern void alma_portal_init(void);
  #endif
  #include "session_image.h"
  #include "mg_face.h"
-@@ -956,6 +956,10 @@ static bool console_line(const char *line) {
+@@ -956,6 +963,13 @@ static bool console_line(const char *line) {
  #endif
  
  void muse_glue_start(void) {
++    alma_settings_init(); // Alma: settings FIRST (quiet hours, location) — pet/weather read them
 +    alma_pet_init();      // Alma: needs and mood (alma_pet.c)
 +    alma_weather_init();  // Alma: weather -> outfit, every 30 min (alma_weather.c)
 +    alma_handle_init();   // Alma: flip to tumble, surprise on plug-in (alma_handle.c)
++    alma_battery_init();  // Alma: AXP2101 battery, low-battery sleep/power-off (alma_battery.c)
++    alma_portal_init();   // Alma: settings web portal on Wi-Fi (alma_portal.c)
 +    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..e50c0ec 100644
+index 3687f5d..57eb3db 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -18,6 +18,10 @@
+@@ -18,6 +18,13 @@
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
@@ -147,88 +244,23 @@ index 3687f5d..e50c0ec 100644
 +extern bool alma_pet_console(const char *line);
 +extern bool alma_weather_console(const char *line);
 +extern bool alma_handle_console(const char *line);
++extern bool alma_battery_console(const char *line);
++extern bool alma_sleep_console(const char *line);
++extern bool alma_settings_console(const char *line);
  
  #include <stdio.h>
  #include <string.h>
-@@ -120,6 +120,10 @@ done:
+@@ -120,6 +127,13 @@ done:
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
 +    if (alma_pet_console(line)) return true;   // Alma: >alma_pet?|=feed|...
 +    if (alma_weather_console(line)) return true;   // Alma: >alma_weather?|=refresh
 +    if (alma_handle_console(line)) return true;    // Alma: >alma_handle?|=tumble|plug|probe
++    if (alma_battery_console(line)) return true;   // Alma: >alma_battery?
++    if (alma_sleep_console(line)) return true;     // Alma: >alma_sleep?|=sleep|wake
++    if (alma_settings_console(line)) return true;  // Alma: >alma_settings?
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.
          printf("@version %s\n", esp_app_get_description()->version);
-diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
-index 0000000..0000000 100644
---- a/esp32/components/muse/CMakeLists.txt
-+++ b/esp32/components/muse/CMakeLists.txt
-@@ -83,6 +83,12 @@
-     if(CONFIG_MUSE_MOTION_GESTURES)
-         list(APPEND srcs "muse_motion.c" "muse_motion_core.c" "boards/qmi8658_motion.c")
-     endif()
-+    # Alma: the s3-18 board's QMI8658 IMU, for flip-to-tumble (main/alma_handle.c).
-+    # The SDK's lift-wake / face-down-quiet machinery stays OFF (it is
-+    # 1.75C-only); only the QMI8658 driver itself is compiled in.
-+    if(CONFIG_MUSE_BOARD_WAVESHARE_S3_18)
-+        list(APPEND srcs "boards/qmi8658_motion.c")
-+    endif()
-     if(CONFIG_MUSE_BOARD_SENSECAP_WATCHER OR CONFIG_MUSE_LATEST_REPLY)
-         list(APPEND srcs "muse_review.c")
-     endif()
-diff --git a/esp32/components/muse/muse_board.h b/esp32/components/muse/muse_board.h
-index 0000000..0000000 100644
---- a/esp32/components/muse/muse_board.h
-+++ b/esp32/components/muse/muse_board.h
-@@ -38,8 +38,8 @@
- #include "muse_capacitive_touch.h"
- #include "muse_charge_dark.h"
- #include "muse_charged.h"
- #include "muse_state.h"
--#if CONFIG_MUSE_MOTION_GESTURES
--#include "muse_motion_core.h"
--#endif
-+/* Alma: unguarded - muse_board_t.motion_enable/read (below) need
-+ * muse_motion_sample_t even when the 1.75C gesture machinery is off. */
-+#include "muse_motion_core.h"
- #include "muse_board_win.h"   /* muse_board_t.draw_windows */
-@@ -260,7 +260,9 @@
-     void (*wait_buttons)(int timeout_ms);
- #if CONFIG_MUSE_MOTION_GESTURES
-     /* Owned by the input task; read returns ESP_ERR_NOT_FINISHED for no new sample. */
--    esp_err_t (*motion_enable)(bool enable);
--    esp_err_t (*motion_read)(muse_motion_sample_t *out);
- #endif
-+    /* Alma: the same two pointers, unguarded, so the s3-18 board can wire
-+     * its QMI8658 in without enabling the 1.75C gesture machinery. */
-+    esp_err_t (*motion_enable)(bool enable);
-+    esp_err_t (*motion_read)(muse_motion_sample_t *out);
-     esp_err_t (*read_power)(muse_power_t *out);
-diff --git a/esp32/components/muse/boards/board_waveshare_s3_18.c b/esp32/components/muse/boards/board_waveshare_s3_18.c
-index 0000000..0000000 100644
---- a/esp32/components/muse/boards/board_waveshare_s3_18.c
-+++ b/esp32/components/muse/boards/board_waveshare_s3_18.c
-@@ -43,6 +43,12 @@
- #include "muse_lcd_bands.h"
- #include "muse_mem.h"
- #include "muse_pmu.h"
-+#include "qmi8658_motion.h"  /* Alma: IMU for flip-to-tumble (main/alma_handle.c) */
-+
-+static esp_err_t motion_enable(bool enable)
-+{
-+    return muse_qmi8658_enable(bsp_i2c_get_handle(), enable);
-+}
- 
- static const char *TAG = "board";
- 
-@@ -242,6 +248,8 @@
-     .audio_init = audio_init,
-     .mic_slot = 0,              /* one mic, on the left slot */
-     .poll_buttons = poll_buttons,
-+    .motion_enable = motion_enable,
-+    .motion_read = muse_qmi8658_read,
-     .read_power = muse_pmu_read_power,
-     .power_off = muse_pmu_power_off,
- };

@@ -12,8 +12,10 @@
 
 #include <stdio.h>
 
+#include "alma_battery.h"
 #include "alma_diag.h"
 #include "alma_pet.h"
+#include "alma_settings.h"
 #include "alma_weather.h"
 #include "esp_timer.h"
 
@@ -67,6 +69,10 @@ static lv_obj_t *mini_button(lv_obj_t *face, const char *text, lv_align_t al, in
  */
 void alma_ui_tap(void)
 {
+    // Tap gestures can be turned off in the settings portal (the Feed /
+    // Sleep buttons keep working). A tap on a sleeping Alma still wakes
+    // her through alma_pet_pet() when gestures are on.
+    if (!alma_settings_get().tap_gestures) return;
     static int64_t s_last_tap_us;
     static int s_tap_count;
     int64_t now = esp_timer_get_time();
@@ -120,8 +126,13 @@ static void refresh(lv_timer_t *t)
         char wl[96];
         int64_t age_s = -1;
         alma_weather_last(wl, sizeof(wl), &age_s);
+        alma_batt_view_t batt;
+        alma_battery_get(&batt);
         char dbuf[48];   // short on purpose: the 368 px screen fits ~44 tiny chars
-        snprintf(dbuf, sizeof(dbuf), "%s | %.36s", alma_diag_outfit_name((int)v.outfit), wl);
+        if (batt.present && batt.pct >= 0)
+            snprintf(dbuf, sizeof(dbuf), "%s %d%% | %.30s", alma_diag_outfit_name((int)v.outfit), batt.pct, wl);
+        else
+            snprintf(dbuf, sizeof(dbuf), "%s | %.36s", alma_diag_outfit_name((int)v.outfit), wl);
         lv_label_set_text(s_diag_lbl, dbuf);
     }
 }

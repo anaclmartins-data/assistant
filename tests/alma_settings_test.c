@@ -1,0 +1,149 @@
+// Host test for Alma settings (alma_settings.c): defaults, validation,
+// quiet-hours windows, query-string parsing, and JSON output (which must
+// never include the PIN value). Pure C, no ESP-IDF:
+//   gcc -Wall -Wextra -Werror -DALMA_SETTINGS_HOST_TEST -I firmware/src firmware/src/alma_settings.c tests/alma_settings_test.c -o /tmp/alma_settings_test && /tmp/alma_settings_test
+#define ALMA_SETTINGS_HOST_TEST
+#include "alma_settings.c"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures, checks;
+
+#define CHECK(cond, ...) do { \
+    checks++; \
+    if (cond) { printf("ok   " __VA_ARGS__); printf("\n"); } \
+    else { printf("FAIL " __VA_ARGS__); printf("\n"); failures++; } } while (0)
+
+int main(void)
+{
+    char err[96];
+
+    // --- defaults match the current behaviour (nothing changes on upgrade).
+    alma_settings_t d;
+    alma_settings_defaults(&d);
+    CHECK(d.brightness == 100, "default brightness 100 (SDK default)");
+    CHECK(d.volume == 50, "default volume 50");
+    CHECK(d.sleep_timeout_s == 120, "default screen sleep 120s (SDK default)");
+    CHECK(d.quiet_start == 22 && d.quiet_end == 7, "default quiet hours 22-07");
+    CHECK(d.lat > 51.4f && d.lat < 51.6f && d.lon > -0.13f && d.lon < -0.11f, "default location London");
+    CHECK(d.outfit_override == -1, "default outfit automatic");
+    CHECK(d.tap_gestures, "default tap gestures on");
+    CHECK(d.imu_wake_mg == 350, "default pickup sensitivity 350mg");
+    CHECK(d.pin[0] == '\0', "default no PIN");
+    CHECK(alma_settings_validate(&d, err, sizeof(err)), "defaults validate");
+
+    // --- quiet hours: overnight window wraps midnight; day window does not.
+    CHECK(alma_settings_quiet_hours(&d, 22), "22:00 is quiet");
+    CHECK(alma_settings_quiet_hours(&d, 23), "23:00 is quiet");
+    CHECK(alma_settings_quiet_hours(&d, 0), "00:00 is quiet");
+    CHECK(alma_settings_quiet_hours(&d, 6), "06:00 is quiet");
+    CHECK(!alma_settings_quiet_hours(&d, 7), "07:00 is not quiet");
+    CHECK(!alma_settings_quiet_hours(&d, 12), "12:00 is not quiet");
+    CHECK(!alma_settings_quiet_hours(&d, 21), "21:00 is not quiet");
+    alma_settings_t day = d;
+    day.quiet_start = 9; day.quiet_end = 17;
+    CHECK(alma_settings_quiet_hours(&day, 9), "day window 09:00 is quiet");
+    CHECK(alma_settings_quiet_hours(&day, 16), "day window 16:00 is quiet");
+    CHECK(!alma_settings_quiet_hours(&day, 17), "day window 17:00 is not quiet");
+    CHECK(!alma_settings_quiet_hours(&day, 8), "day window 08:00 is not quiet");
+    CHECK(!alma_settings_quiet_hours(&day, 22), "day window 22:00 is not quiet");
+    day.quiet_start = 7; day.quiet_end = 7;
+    CHECK(!alma_settings_quiet_hours(&day, 12), "start == end means no quiet hours");
+
+    // --- validation rejects out-of-range values, naming the field.
+    alma_settings_t bad = d;
+    bad.brightness = 9;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)) && strstr(err, "brightness"), "brightness 9 rejected");
+    bad = d; bad.brightness = 101;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "brightness 101 rejected");
+    bad = d; bad.volume = -1;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "volume -1 rejected");
+    bad = d; bad.sleep_timeout_s = 3601;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "sleep timeout 3601 rejected");
+    bad = d; bad.quiet_start = 24;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "quiet_start 24 rejected");
+    bad = d; bad.quiet_start = 7; bad.quiet_end = 7;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "quiet start == end rejected");
+    bad = d; bad.lat = 91;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "lat 91 rejected");
+    bad = d; bad.lon = -181;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "lon -181 rejected");
+    bad = d; bad.outfit_override = 7;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "outfit 7 rejected");
+    bad = d; bad.outfit_override = -2;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "outfit -2 rejected");
+    bad = d; bad.imu_wake_mg = 99;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "imu_wake_mg 99 rejected");
+    bad = d; bad.imu_wake_mg = 1001;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "imu_wake_mg 1001 rejected");
+    bad = d; snprintf(bad.pin, sizeof(bad.pin), "123");
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "3-digit PIN rejected");
+    bad = d; snprintf(bad.pin, sizeof(bad.pin), "12a4");
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "non-digit PIN rejected");
+    bad = d; snprintf(bad.pin, sizeof(bad.pin), "1234");
+    CHECK(alma_settings_validate(&bad, err, sizeof(err)), "4-digit PIN accepted");
+
+    // --- sanitise clamps instead of failing (for loading old blobs).
+    alma_settings_t s = d;
+    s.brightness = 500; s.volume = -20; s.lat = 999; s.imu_wake_mg = 5;
+    snprintf(s.pin, sizeof(s.pin), "12");
+    alma_settings_sanitise(&s);
+    CHECK(s.brightness == 100 && s.volume == 0, "sanitise clamps brightness/volume");
+    CHECK(s.lat > 51.4f && s.lat < 51.6f, "sanitise resets bad lat to London");
+    CHECK(s.imu_wake_mg == 100, "sanitise clamps sensitivity to 100");
+    CHECK(s.pin[0] == '\0', "sanitise clears a bad PIN");
+
+    // --- query parsing: only present keys change; bad values fail atomically.
+    alma_settings_t q = d;
+    CHECK(alma_settings_parse_query("brightness=80&volume=60", &q, err, sizeof(err))
+          && q.brightness == 80 && q.volume == 60, "query sets brightness and volume");
+    CHECK(q.quiet_start == 22, "query leaves untouched keys alone");
+    q = d;
+    CHECK(alma_settings_parse_query("lat=51.5074&lon=-0.1278&outfit=3", &q, err, sizeof(err))
+          && q.lat > 51.5f && q.lat < 51.51f && q.outfit_override == 3, "query sets lat/lon/outfit");
+    q = d;
+    CHECK(alma_settings_parse_query("tap_gestures=off&imu_wake_mg=200&quiet_start=23&quiet_end=6", &q, err, sizeof(err))
+          && !q.tap_gestures && q.imu_wake_mg == 200 && q.quiet_start == 23 && q.quiet_end == 6,
+          "query sets taps/sensitivity/quiet hours");
+    q = d;
+    CHECK(alma_settings_parse_query("pin=1234", &q, err, sizeof(err)) && strcmp(q.pin, "1234") == 0,
+          "query sets a PIN");
+    q = d;
+    CHECK(alma_settings_parse_query("pin=", &q, err, sizeof(err)) && q.pin[0] == '\0',
+          "empty pin value clears the PIN");
+    q = d;
+    CHECK(alma_settings_parse_query("brightness=80&volume=999", &q, err, sizeof(err)) == false
+          && q.brightness == 100 && q.volume == 50,
+          "one bad value rejects the whole query and changes nothing");
+    q = d;
+    CHECK(!alma_settings_parse_query("brightness=abc", &q, err, sizeof(err)) && q.brightness == 100,
+          "non-numeric brightness rejected");
+    q = d;
+    CHECK(!alma_settings_parse_query("brightness", &q, err, sizeof(err)), "key without '=' rejected");
+    q = d;
+    CHECK(alma_settings_parse_query("future_key=1&brightness=70", &q, err, sizeof(err)) && q.brightness == 70,
+          "unknown keys are ignored");
+    q = d;
+    CHECK(alma_settings_parse_query("", &q, err, sizeof(err)) && q.brightness == 100,
+          "empty query changes nothing");
+    q = d;
+    CHECK(alma_settings_parse_query("lat=51%2E5", &q, err, sizeof(err)) && q.lat > 51.4f && q.lat < 51.6f,
+          "URL-decoded values parse (%%2E)");
+
+    // --- JSON never includes the PIN value.
+    char json[256];
+    alma_settings_t p = d;
+    snprintf(p.pin, sizeof(p.pin), "1234");
+    alma_settings_to_json(&p, json, sizeof(json));
+    CHECK(strstr(json, "1234") == NULL, "JSON never contains the PIN");
+    CHECK(strstr(json, "\"pin_set\":true") != NULL, "JSON says pin_set true");
+    CHECK(strstr(json, "\"brightness\":100") != NULL, "JSON has brightness");
+    CHECK(strstr(json, "\"outfit\":-1") != NULL, "JSON has outfit -1");
+    alma_settings_to_json(&d, json, sizeof(json));
+    CHECK(strstr(json, "\"pin_set\":false") != NULL, "JSON says pin_set false without a PIN");
+
+    if (failures) printf("FAILED: %d failure(s) of %d checks\n", failures, checks);
+    else printf("ALL PASSED: %d checks, 0 failure(s)\n", checks);
+    return failures != 0;
+}

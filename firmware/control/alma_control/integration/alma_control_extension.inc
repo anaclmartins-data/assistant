@@ -20,8 +20,12 @@
 #include "esp_wifi.h"
 
 extern "C" {
+#include "alma_battery.h"
 #include "alma_diag.h"
 #include "alma_pet.h"
+#include "alma_portal.h"
+#include "alma_settings.h"
+#include "alma_sleep.h"
 #include "alma_update.h"
 #include "alma_weather.h"
 }
@@ -38,6 +42,10 @@ void fill_status(cJSON *payload)
     alma_weather_last(weather_last, sizeof(weather_last), &weather_age_s);
     char upd_msg[96];
     alma_upd_state_t upd = alma_update_state(upd_msg, sizeof(upd_msg));
+    alma_batt_view_t batt;
+    alma_battery_get(&batt);
+    char portal[64];
+    alma_portal_url(portal, sizeof(portal));
 
     char ssid[33];
     copy_wifi_ssid(ssid, sizeof(ssid));
@@ -66,6 +74,12 @@ void fill_status(cJSON *payload)
     cJSON_AddNumberToObject(payload, "weather_age_s", (double)weather_age_s);
     cJSON_AddNumberToObject(payload, "update_state", (int)upd);
     cJSON_AddStringToObject(payload, "update_msg", upd_msg);
+    cJSON_AddNumberToObject(payload, "batt_pct", batt.pct);
+    cJSON_AddNumberToObject(payload, "batt_mv", batt.mv);
+    cJSON_AddBoolToObject(payload, "batt_charging", batt.charging);
+    cJSON_AddBoolToObject(payload, "batt_present", batt.present);
+    cJSON_AddStringToObject(payload, "batt_level", alma_batt_level_name(batt.level));
+    cJSON_AddStringToObject(payload, "portal_url", portal);
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -89,6 +103,11 @@ void fill_status(cJSON *payload)
     s.weather_age_s = weather_age_s;
     s.update_state = (int)upd;
     s.update_msg = upd_msg;
+    s.batt_pct = batt.pct;
+    s.batt_mv = batt.mv;
+    s.batt_charging = batt.charging;
+    s.batt_level = alma_batt_level_name(batt.level);
+    s.portal_url = portal;
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -127,6 +146,12 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_UPDATE_STATUS: return "alma_update?";
     case ALMA_DIAG_UPDATE_CHECK: return "alma_update=check";
     case ALMA_DIAG_UPDATE_INSTALL: return "alma_update=install";
+    case ALMA_DIAG_BATTERY_STATUS: return "alma_battery?";
+    case ALMA_DIAG_SLEEP_STATUS: return "alma_sleep?";
+    case ALMA_DIAG_SLEEP_SLEEP: return "alma_sleep=sleep";
+    case ALMA_DIAG_SLEEP_WAKE: return "alma_sleep=wake";
+    case ALMA_DIAG_SETTINGS_STATUS: return "alma_settings?";
+    case ALMA_DIAG_PORTAL_STATUS: return "alma_portal?";
     default: return "none";
     }
 }
@@ -139,7 +164,8 @@ static void alma_register_commands(cJSON *commands)
                 "Alma remote diagnostics: firmware version, uptime, Wi-Fi SSID and "
                 "signal, heap, her four needs, mood, sleeping, growth stage and age, "
                 "current outfit, the weather module's last fetch result and its age, "
-                "and the wireless-update state. No parameters. Use this first when "
+                "battery percentage/millivolts/charging/level, the settings portal "
+                "URL, and the wireless-update state. No parameters. Use this first when "
                 "something about Alma looks wrong on the device.",
                 nullptr, nullptr);
     cJSON *required = cJSON_CreateObject();
@@ -205,6 +231,20 @@ static bool alma_invoke(const char *command, cJSON *params,
             break;
         case ALMA_DIAG_UPDATE_STATUS: case ALMA_DIAG_UPDATE_CHECK: case ALMA_DIAG_UPDATE_INSTALL:
             handled = alma_update_console(line);
+            break;
+        case ALMA_DIAG_BATTERY_STATUS:
+            handled = alma_battery_console(line);
+            break;
+        case ALMA_DIAG_SLEEP_STATUS: case ALMA_DIAG_SLEEP_SLEEP: case ALMA_DIAG_SLEEP_WAKE:
+            handled = alma_sleep_console(line);
+            break;
+        case ALMA_DIAG_SETTINGS_STATUS:
+            handled = alma_settings_console(line);
+            break;
+        case ALMA_DIAG_PORTAL_STATUS:
+            // No console handler: the fresh status below already carries
+            // portal_url. (The portal itself is a web page, not a console.)
+            handled = true;
             break;
         default:
             break;

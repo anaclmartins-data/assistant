@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include "alma_pet.h"
+#include "alma_sleep.h"
 
 #ifndef ALMA_HANDLE_HOST_TEST
 #include "esp_log.h"
@@ -189,6 +190,10 @@ static void handle_task(void *arg)
         // No accel at all (IMU absent): feed zeros so the USB / boot-plug
         // logic below still runs — the classifier ignores a zero vector.
         (void)have_accel;
+        // Wake-on-pickup: only on a real accel sample, never on the
+        // zero-vector fallback (a jump from (0,0,0) to upright would fake
+        // a pickup). While awake it just refreshes its reference vector.
+        if (have_accel) alma_sleep_pickup_tick(ax, ay, az, now_ms);
         bool usb = muse_state_power().usb;
         // While the board is asleep the face is off: do not tumble in the dark.
         alma_handle_event_t ev = alma_handle_step(&s_st, ax, ay, az, usb, now_ms);

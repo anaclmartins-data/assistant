@@ -66,7 +66,7 @@ Install tools only with the user's approval.
 - Phase 3 (flash, pair, test): flashed unmodified Muse firmware 2026-12-08; boots, mic self-test OK, BLE advertising for setup. Paired and connected 2026-12-08 09:16, spoken replies working by 09:22. Device went offline 09:44 (lost Wi-Fi, "Set up Wi-Fi" screen), reconnected 10:17 after Wi-Fi re-setup via Bluetooth. Firmware `1.0.0+g69256cc9`, Wi-Fi "Hyperoptic Fibre D903 2.4". Scripts: scripts/{build,flash,set-token,monitor,restore-factory}.sh
 - Firmware 0.1.x: signed OTA working (see Wireless updates below).
 - Next: Alma — see `prompts/alma-prompt.md` (permanent avatar, weather outfits, Tamagotchi MVP), then `prompts/alma-followup-prompts.md` (games/growth, proactive, wireless updates), one prompt at a time.
-- Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval.
+- Battery: no exact 402428 MX1.25 cell found in UK searches 2026-12-08. Closest: Pi Hut PKCell 150 mAh, £5.40 + £12.50 DHL to SE18 6FT. Do not purchase without Ana's approval. **Battery/sleep foundations (v0.2.7, unreleased, not pushed yet):** see "Technical foundations" below and `docs/alma-foundations.md`. No battery is fitted; the code degrades gracefully (reports "none") and never assumes a cell.
 
 ## Wireless updates (OTA), built 2026-12-08
 - Reuses the SDK's own `ota_start()` (HTTPS only, chip/model/version checks, RSA signature against the key of the
@@ -147,3 +147,39 @@ Install tools only with the user's approval.
 - Console tests: `>alma_pet?`, `>alma_pet=feed|pet|sleep|wake|ff:MIN|set:H,P,E,L|outfit:N`.
 - Not done yet: games (fidget spinner etc.), accessories-with-use, evening wind-down dimming.
   Screen appearance of outfits not yet reviewed by Ana.
+
+## Technical foundations (v0.2.7, unreleased — prepared 2026-12-09, NOT pushed, NOT tagged)
+Full detail in `docs/alma-foundations.md`. Host-tested (`bash tests/run_tests.sh`); the
+ESP-only parts (portal server, battery/sleep glue) still need a real build + board test.
+- **Battery + sleep** (`firmware/src/alma_battery.[ch]`, `alma_sleep.[ch]`): polls the
+  SDK's AXP2101 state every 10 s; `alma.status` gains a `battery …` line and the
+  remote payload gains `batt_pct/mv/charging/present/level`. Levels: warn ≤15%
+  (hint), low ≤10% (sleep to stretch charge), critical ≤3300 mV for 5 consecutive
+  readings or ≤5% with no voltage (save state, clean power-off) — on battery only,
+  never on USB, never with no cell fitted. **Light sleep, not deep sleep** (deep
+  sleep loses RAM/Wi-Fi/session and breaks the OTA 5-minute verify window).
+  Pet sleep and screen sleep are synced in `alma_pet_set_sleeping()` only. Wake:
+  touch/buttons via the SDK, plus poll-based wake-on-pickup (gravity vector jumps
+  >350 mg, default, adjustable 100–1000 mg) — the QMI8658 driver disables interrupt
+  routing, so there is no verified IMU interrupt wake source. A slow tilt does not
+  wake her; flip-to-tumble is unchanged. s3-18 now sets `battery_shutdown_mv = 3300`
+  (was 0 = no automatic shutdown). Runtime figures are planning estimates only
+  (150 mA → 1200 mAh ~6.4 h; 200 mA → ~4.8 h); no discharge measurement exists yet.
+- **Settings portal** (`firmware/src/alma_settings.[ch]`, `alma_portal.[ch]`): a
+  small local web page on Alma's Wi-Fi (`http://<ip>/`, IP from `alma.status` /
+  `>alma_portal?`), LAN-only, optional 4-digit PIN (never logged, never in JSON).
+  Chosen over BLE because Muse BLE is setup-only in this SDK (no settings
+  characteristic); BLE provisioning is untouched. Persisted in NVS namespace
+  "alma", key "settings": brightness, volume, screen-sleep timeout, quiet hours,
+  weather lat/lon, outfit override, tap gestures on/off, pickup sensitivity, PIN.
+  Defaults match current behaviour; timezone stays Europe/London. Remote read:
+  `>alma_settings?` (never the PIN); settings cannot be changed remotely.
+- **OTA safeguards + CI** (`firmware/src/alma_manifest.[ch]`,
+  `scripts/check-manifest.py`): a manifest gate before any download — SHA-256
+  must be 64 hex chars, size >0 and ≤4 MiB slot, board must match, URL must stay
+  under this repo's releases, version strictly newer (no silent downgrade).
+  Enforced on the device, in `build-alma.sh`, and in CI. The workflow now has a
+  `host-tests` job (`needs: host-tests` gates the firmware build) plus a
+  post-build manifest/version check. Release flow: push to main (build only) →
+  tag v0.2.7 only when Ana approves → verify the release → install via
+  Settings → About → Check for update → verify via `alma.status`.

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "alma_settings.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -22,8 +23,8 @@ extern void alma_set_look(int outfit, int mood) __attribute__((weak));
 
 #define MAGIC 0xA1AA0001u
 #define SAVE_EVERY_MIN 5
-#define NIGHT_START 22
-#define NIGHT_END 7
+// Quiet hours now live in settings (alma_settings_t.quiet_start/end,
+// defaults 22:00-07:00); see alma_pet_quiet_hours().
 
 typedef struct {
     uint32_t magic;
@@ -70,10 +71,15 @@ static void load(void) {
     nvs_close(h);
 }
 
-bool alma_pet_quiet_hours(void) {
+bool alma_pet_quiet_hours(void)
+{
     struct tm t;
     if (!muse_clock_local(&t)) return false;
-    return t.tm_hour >= NIGHT_START || t.tm_hour < NIGHT_END;
+    // Quiet hours come from settings (defaults 22:00-07:00); they used to
+    // be hardcoded here. alma_settings_get() returns the defaults before
+    // alma_settings_init() has run, so this is safe at any time.
+    alma_settings_t s = alma_settings_get();
+    return alma_settings_quiet_hours(&s, t.tm_hour);
 }
 
 static alma_mood_t mood_of(const blob_t *b) {
@@ -176,12 +182,16 @@ static void poll_cb(void *arg) {
 }
 
 void alma_pet_feed(void) {
+    bool was_sleeping;
     taskENTER_CRITICAL(&s_lock);
     bool hungry = s_b.need[ALMA_NEED_HUNGER] < 90;
     s_b.need[ALMA_NEED_HUNGER] = clampf(s_b.need[ALMA_NEED_HUNGER] + 35, 0, 100);
     if (hungry) s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + 4, 0, 100);
-    s_b.sleeping = 0;
+    was_sleeping = s_b.sleeping;
     taskEXIT_CRITICAL(&s_lock);
+    // Feeding wakes her — including the screen, via set_sleeping's sync.
+    // (Only when she was asleep; otherwise the flag is already clear.)
+    if (was_sleeping) alma_pet_set_sleeping(false);
     touch_state();
     muse_state_make_happy();
     push_look();
@@ -202,9 +212,17 @@ void alma_pet_pet(void) {
 }
 
 void alma_pet_set_sleeping(bool sleeping) {
+    bool changed;
     taskENTER_CRITICAL(&s_lock);
+    changed = (bool)s_b.sleeping != sleeping;
     s_b.sleeping = sleeping ? 1 : 0;
     taskEXIT_CRITICAL(&s_lock);
+    if (!changed) return;
+    // Pet sleep and screen sleep stay in sync, here and only here: putting
+    // the pet to sleep darkens the screen (the SDK's light sleep on
+    // battery), waking her lights it. Screen sleep on its own (the SDK's
+    // idle timeout) never touches the pet flag.
+    muse_state_set_asleep(sleeping);
     touch_state();
     push_look();
     save();

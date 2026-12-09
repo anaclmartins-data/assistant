@@ -53,5 +53,11 @@ cat > "$OUT/manifest.json" <<JSON
 {"version":"$VER","board":"$MODEL","url":"https://github.com/$REPO/releases/download/v$VER/$NAME.bin","sha256":"$SHA","size":$SIZE}
 JSON
 ( cd "$OUT" && shasum -a 256 "$NAME.bin" > SHA256SUMS )
+# OTA safeguard: the manifest must describe this exact image (SHA-256 and
+# size recomputed from the file), and the image must fit the 4 MiB OTA slot.
+# scripts/check-manifest.py enforces the same rules the device's manifest
+# gate (alma_manifest.c) and CI enforce, so a bad release fails the build
+# here instead of failing on Alma after a reboot.
+python3 "$ALMA_ROOT/scripts/check-manifest.py" "$OUT/manifest.json" "$OUT/$NAME.bin" "$VER" || exit 1
 echo "built $NAME.bin ($SIZE bytes) sha256=$SHA board=$MODEL ${CRASH:+[CRASH TEST IMAGE]}"
 grep -E "binary size" "$B/build.log" | tail -1

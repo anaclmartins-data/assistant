@@ -1,0 +1,92 @@
+// Alma settings: the tweaks that used to need a reflash, now in NVS and
+// editable from the local web portal (alma_portal.c) instead.
+//
+// Why a web portal and not BLE: Muse BLE on this SDK is setup-only —
+// Wi-Fi credentials and pairing, via the phone app. There is no supported
+// BLE characteristic for app settings, and adding one would mean forking
+// the SDK's BLE setup flow (muse_ble.c) and the phone app's expectations.
+// The portal reuses what already exists: Wi-Fi (already connected), the
+// ESP-IDF HTTP server (a standard IDF component, no SDK changes), and NVS.
+// It is reachable only on Ana's home Wi-Fi (LAN-only, no port forwarding,
+// no cloud), with an optional 4-digit PIN. BLE provisioning is untouched.
+//
+// What is stored here (NVS namespace "alma", key "settings", versioned
+// blob — the pet blob lives in the same namespace under key "pet"):
+//   brightness 10..100, volume 0..100, screen-sleep timeout 0..3600 s
+//     — applied through the SDK's own muse_settings_set_*(), which already
+//     persist in the SDK's NVS, so these three are mirrors, not a second
+//     source of truth. On first boot with no Alma settings yet, they are
+//     seeded from the SDK's current values, so nothing Ana already set in
+//     Settings is clobbered.
+//   quiet_start / quiet_end (hours 0..23, defaults 22 / 7) — the pet's
+//     quiet hours, previously hardcoded in alma_pet.c.
+//   lat / lon (defaults 51.5 / -0.12, London) — the weather fetch location,
+//     previously hardcoded in alma_weather.c.
+//   outfit_override -1 = automatic (weather), 0..6 = forced outfit.
+//   tap_gestures on/off (default on) — the 1-tap pet / 2-tap feed /
+//     3-tap sleep gestures on Alma's face. Off leaves the Feed/Sleep
+//     buttons working.
+//   imu_wake_mg (100..1000, default 350) — pickup sensitivity for sleep
+//     wake (alma_sleep.c).
+//   pin "" (no PIN, LAN trust only) or exactly 4 digits — the portal PIN.
+//     The PIN value is never printed, logged, or included in JSON/status.
+//
+// The pure part (defaults, validation, query-string parsing, JSON) is
+// host-tested; the NVS load/save/apply part is ESP-only.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define ALMA_SETTINGS_MAGIC 0xA17E7701u
+#define ALMA_SETTINGS_VERSION 1
+
+typedef struct {
+    int brightness;       // 10..100
+    int volume;           // 0..100
+    int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
+    int quiet_start;      // 0..23, default 22
+    int quiet_end;        // 0..23, default 7
+    float lat;            // -90..90, default 51.5 (London)
+    float lon;            // -180..180, default -0.12
+    int outfit_override;  // -1 = automatic, 0..6 = forced outfit
+    bool tap_gestures;    // default true
+    int imu_wake_mg;      // 100..1000, default 350
+    char pin[5];          // "" or exactly 4 digits, never logged
+} alma_settings_t;
+
+void alma_settings_defaults(alma_settings_t *s);
+// Strict check for portal/console input: false + a reason in err when any
+// field is out of range (quiet_start == quiet_end is rejected: it would
+// mean either "always quiet" or "never quiet" depending on who reads it).
+bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap);
+// Clamp every field into range (for loading a stored blob that predates a
+// rule, or was written by an older firmware). Never fails.
+void alma_settings_sanitise(alma_settings_t *s);
+// Is hour (0..23) inside these settings' quiet hours? start == end means
+// "no quiet hours" (the sanitiser never produces that from a validated
+// setting, but a hand-edited blob might).
+bool alma_settings_quiet_hours(const alma_settings_t *s, int hour);
+// Parse a URL query string ("brightness=80&volume=60&...") into *out, which
+// must already hold the current settings: only the keys present are
+// changed, the rest are kept. Unknown keys are ignored; a present key with
+// an out-of-range or unparseable value fails with the field named in err
+// and leaves *out untouched. Values are URL-decoded (+ and %XX) before
+// parsing. The pin key accepts "" (clear the PIN) or exactly 4 digits.
+bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *err, size_t err_cap);
+// JSON for GET /api/settings. Never includes the PIN value, only "pin_set".
+void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap);
+
+#ifndef ALMA_SETTINGS_HOST_TEST
+// ESP-IDF part: NVS load/save + applying brightness/volume/sleep timeout
+// to the SDK settings. Init MUST run before alma_pet_init() (quiet hours)
+// and alma_weather_init() (location).
+void alma_settings_init(void);
+// Current settings (a copy). Safe before init: returns the defaults.
+alma_settings_t alma_settings_get(void);
+// Validate, save to NVS and apply. Returns false + reason when invalid;
+// on failure the stored settings are unchanged.
+bool alma_settings_set(const alma_settings_t *s, char *err, size_t err_cap);
+// Serial console: ">alma_settings?" prints the settings (no PIN value).
+bool alma_settings_console(const char *line);
+#endif

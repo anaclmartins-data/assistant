@@ -31,7 +31,31 @@ int main(void)
     CHECK(d.tap_gestures, "default tap gestures on");
     CHECK(d.imu_wake_mg == 350, "default pickup sensitivity 350mg");
     CHECK(d.pin[0] == '\0', "default no PIN");
+    CHECK(d.rituals_on, "default rituals on");
+    CHECK(d.lullaby_on, "default lullaby on");
+    CHECK(d.wake_start == 6 && d.wake_end == 10, "default gentle wake 06-10");
     CHECK(alma_settings_validate(&d, err, sizeof(err)), "defaults validate");
+
+    // --- v1 migration: v1 fields kept, ritual fields take defaults.
+    alma_settings_v1_t old1;
+    memset(&old1, 0, sizeof(old1));
+    old1.brightness = 80; old1.volume = 60; old1.sleep_timeout_s = 300;
+    old1.quiet_start = 23; old1.quiet_end = 6; old1.lat = 52.0f; old1.lon = 0.1f;
+    old1.outfit_override = 3; old1.tap_gestures = false; old1.imu_wake_mg = 200;
+    snprintf(old1.pin, sizeof(old1.pin), "1234");
+    alma_settings_t mig;
+    CHECK(alma_settings_migrate_v1(&old1, &mig), "v1 migration succeeds");
+    CHECK(mig.brightness == 80 && mig.volume == 60 && mig.sleep_timeout_s == 300,
+          "v1 migration keeps brightness/volume/timeout");
+    CHECK(mig.quiet_start == 23 && mig.quiet_end == 6, "v1 migration keeps quiet hours");
+    CHECK(mig.lat > 51.9f && mig.lat < 52.1f && mig.outfit_override == 3,
+          "v1 migration keeps location/outfit");
+    CHECK(!mig.tap_gestures && mig.imu_wake_mg == 200, "v1 migration keeps taps/sensitivity");
+    CHECK(strcmp(mig.pin, "1234") == 0, "v1 migration keeps the PIN");
+    CHECK(mig.rituals_on && mig.lullaby_on && mig.wake_start == 6 && mig.wake_end == 10,
+          "v1 migration gives ritual fields their defaults");
+    CHECK(alma_settings_validate(&mig, err, sizeof(err)), "migrated settings validate");
+    CHECK(!alma_settings_migrate_v1(NULL, &mig), "v1 migration rejects NULL");
 
     // --- quiet hours: overnight window wraps midnight; day window does not.
     CHECK(alma_settings_quiet_hours(&d, 22), "22:00 is quiet");
@@ -77,6 +101,12 @@ int main(void)
     CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "imu_wake_mg 99 rejected");
     bad = d; bad.imu_wake_mg = 1001;
     CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "imu_wake_mg 1001 rejected");
+    bad = d; bad.wake_start = 24;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "wake_start 24 rejected");
+    bad = d; bad.wake_end = -1;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "wake_end -1 rejected");
+    bad = d; bad.wake_start = 8; bad.wake_end = 8;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "wake start == end rejected");
     bad = d; snprintf(bad.pin, sizeof(bad.pin), "123");
     CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "3-digit PIN rejected");
     bad = d; snprintf(bad.pin, sizeof(bad.pin), "12a4");
@@ -87,11 +117,13 @@ int main(void)
     // --- sanitise clamps instead of failing (for loading old blobs).
     alma_settings_t s = d;
     s.brightness = 500; s.volume = -20; s.lat = 999; s.imu_wake_mg = 5;
+    s.wake_start = 99; s.wake_end = 99;
     snprintf(s.pin, sizeof(s.pin), "12");
     alma_settings_sanitise(&s);
     CHECK(s.brightness == 100 && s.volume == 0, "sanitise clamps brightness/volume");
     CHECK(s.lat > 51.4f && s.lat < 51.6f, "sanitise resets bad lat to London");
     CHECK(s.imu_wake_mg == 100, "sanitise clamps sensitivity to 100");
+    CHECK(s.wake_start == 6 && s.wake_end == 10, "sanitise resets bad wake window to 06-10");
     CHECK(s.pin[0] == '\0', "sanitise clears a bad PIN");
 
     // --- query parsing: only present keys change; bad values fail atomically.
@@ -106,6 +138,17 @@ int main(void)
     CHECK(alma_settings_parse_query("tap_gestures=off&imu_wake_mg=200&quiet_start=23&quiet_end=6", &q, err, sizeof(err))
           && !q.tap_gestures && q.imu_wake_mg == 200 && q.quiet_start == 23 && q.quiet_end == 6,
           "query sets taps/sensitivity/quiet hours");
+    q = d;
+    CHECK(alma_settings_parse_query("rituals=off&lullaby=off&wake_start=7&wake_end=9", &q, err, sizeof(err))
+          && !q.rituals_on && !q.lullaby_on && q.wake_start == 7 && q.wake_end == 9,
+          "query sets rituals/lullaby/wake window");
+    q = d;
+    CHECK(!alma_settings_parse_query("rituals=maybe", &q, err, sizeof(err)) && q.rituals_on,
+          "bad rituals value rejected, settings unchanged");
+    q = d;
+    CHECK(!alma_settings_parse_query("wake_start=8&wake_end=8", &q, err, sizeof(err))
+          && q.wake_start == 6 && q.wake_end == 10,
+          "equal wake window rejected, settings unchanged");
     q = d;
     CHECK(alma_settings_parse_query("pin=1234", &q, err, sizeof(err)) && strcmp(q.pin, "1234") == 0,
           "query sets a PIN");
@@ -132,7 +175,7 @@ int main(void)
           "URL-decoded values parse (%%2E)");
 
     // --- JSON never includes the PIN value.
-    char json[256];
+    char json[384];
     alma_settings_t p = d;
     snprintf(p.pin, sizeof(p.pin), "1234");
     alma_settings_to_json(&p, json, sizeof(json));
@@ -140,6 +183,10 @@ int main(void)
     CHECK(strstr(json, "\"pin_set\":true") != NULL, "JSON says pin_set true");
     CHECK(strstr(json, "\"brightness\":100") != NULL, "JSON has brightness");
     CHECK(strstr(json, "\"outfit\":-1") != NULL, "JSON has outfit -1");
+    CHECK(strstr(json, "\"rituals\":true") != NULL, "JSON has rituals true");
+    CHECK(strstr(json, "\"lullaby\":true") != NULL, "JSON has lullaby true");
+    CHECK(strstr(json, "\"wake_start\":6") != NULL, "JSON has wake_start 6");
+    CHECK(strstr(json, "\"wake_end\":10") != NULL, "JSON has wake_end 10");
     alma_settings_to_json(&d, json, sizeof(json));
     CHECK(strstr(json, "\"pin_set\":false") != NULL, "JSON says pin_set false without a PIN");
 

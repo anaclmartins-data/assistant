@@ -30,6 +30,10 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_sleep=wake")) return ALMA_DIAG_SLEEP_WAKE;
     if (exact(line, "alma_settings?")) return ALMA_DIAG_SETTINGS_STATUS;
     if (exact(line, "alma_portal?")) return ALMA_DIAG_PORTAL_STATUS;
+    if (exact(line, "alma_ritual?")) return ALMA_DIAG_RITUAL_STATUS;
+    if (exact(line, "alma_ritual=goodnight")) return ALMA_DIAG_RITUAL_GOODNIGHT;
+    if (exact(line, "alma_ritual=wake")) return ALMA_DIAG_RITUAL_WAKE;
+    if (exact(line, "alma_ritual=skip")) return ALMA_DIAG_RITUAL_SKIP;
     // "alma_pet=outfit:N" — exactly one digit, 0..6, nothing after it.
     const char p[] = "alma_pet=outfit:";
     size_t n = sizeof(p) - 1;
@@ -73,6 +77,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "heap free %u largest %u\n"
              "needs hunger %u happy %u energy %u health %u\n"
              "mood %s sleeping %s stage %s age %umin\n"
+             "ritual %s\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
              "battery %s\n"
@@ -89,6 +94,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              s->sleeping ? "yes" : "no",
              s->stage ? s->stage : "?",
              (unsigned)s->age_min,
+             s->ritual_state ? s->ritual_state : "idle",
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,

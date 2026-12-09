@@ -24,6 +24,7 @@ extern "C" {
 #include "alma_diag.h"
 #include "alma_pet.h"
 #include "alma_portal.h"
+#include "alma_ritual.h"
 #include "alma_settings.h"
 #include "alma_sleep.h"
 #include "alma_update.h"
@@ -80,6 +81,7 @@ void fill_status(cJSON *payload)
     cJSON_AddBoolToObject(payload, "batt_present", batt.present);
     cJSON_AddStringToObject(payload, "batt_level", alma_batt_level_name(batt.level));
     cJSON_AddStringToObject(payload, "portal_url", portal);
+    cJSON_AddStringToObject(payload, "ritual_state", alma_ritual_state_name(alma_ritual_state()));
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -108,6 +110,7 @@ void fill_status(cJSON *payload)
     s.batt_charging = batt.charging;
     s.batt_level = alma_batt_level_name(batt.level);
     s.portal_url = portal;
+    s.ritual_state = alma_ritual_state_name(alma_ritual_state());
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -152,6 +155,10 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_SLEEP_WAKE: return "alma_sleep=wake";
     case ALMA_DIAG_SETTINGS_STATUS: return "alma_settings?";
     case ALMA_DIAG_PORTAL_STATUS: return "alma_portal?";
+    case ALMA_DIAG_RITUAL_STATUS: return "alma_ritual?";
+    case ALMA_DIAG_RITUAL_GOODNIGHT: return "alma_ritual=goodnight";
+    case ALMA_DIAG_RITUAL_WAKE: return "alma_ritual=wake";
+    case ALMA_DIAG_RITUAL_SKIP: return "alma_ritual=skip";
     default: return "none";
     }
 }
@@ -240,6 +247,10 @@ static bool alma_invoke(const char *command, cJSON *params,
             break;
         case ALMA_DIAG_SETTINGS_STATUS:
             handled = alma_settings_console(line);
+            break;
+        case ALMA_DIAG_RITUAL_STATUS: case ALMA_DIAG_RITUAL_GOODNIGHT:
+        case ALMA_DIAG_RITUAL_WAKE: case ALMA_DIAG_RITUAL_SKIP:
+            handled = alma_ritual_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:
             // No console handler: the fresh status below already carries

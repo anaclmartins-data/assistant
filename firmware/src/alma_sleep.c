@@ -20,6 +20,7 @@ bool alma_sleep_pickup(int16_t dx, int16_t dy, int16_t dz, int threshold_mg)
  * its own (the SDK idle timeout) never touches the pet flag.
  * ------------------------------------------------------------------------- */
 #include "alma_pet.h"
+#include "alma_ritual.h"
 #include "alma_settings.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -77,14 +78,15 @@ bool alma_sleep_pickup_tick(int16_t x, int16_t y, int16_t z, uint32_t now_ms)
     if (!alma_sleep_pickup(dx, dy, dz, threshold)) return false;
     s_last_pickup_ms = now_ms;
     ESP_LOGI(TAG, "pickup (delta %d,%d,%d mg, threshold %d mg)", dx, dy, dz, threshold);
-    muse_state_set_asleep(false);   // the screen always wakes on pickup
-    // The pet only wakes outside quiet hours: being picked up at 3 am
-    // should light the screen, not start a conversation.
-    if (!alma_pet_quiet_hours()) {
-        alma_pet_view_t v;
-        alma_pet_get(&v);
-        if (v.sleeping) alma_pet_set_sleeping(false);
+    // The ritual decides what a pickup means: outside quiet hours it
+    // wakes her with a greeting; at night it only lights the screen
+    // (the pet stays asleep) — the same rule as before, now in one place.
+    // A pickup during the goodnight wind-down cancels it instead.
+    if (alma_ritual_winding_down()) {
+        alma_ritual_skip();
+        return true;
     }
+    alma_ritual_wake("pickup");
     return true;
 }
 
@@ -93,8 +95,11 @@ bool alma_sleep_console(const char *line)
     static const char P[] = "alma_sleep";
     if (strncmp(line, P, sizeof(P) - 1) != 0) return false;
     const char *a = line + sizeof(P) - 1;
-    if (!strcmp(a, "=sleep")) alma_sleep_enter("console");
-    else if (!strcmp(a, "=wake")) alma_sleep_wake("console");
+    // Sleep/wake go through the ritual (goodnight wind-down / morning
+    // greeting), exactly like the tap and button paths. Low-battery sleep
+    // still bypasses it — see alma_battery.c.
+    if (!strcmp(a, "=sleep")) alma_ritual_goodnight("console");
+    else if (!strcmp(a, "=wake")) alma_ritual_wake("console");
     else if (strcmp(a, "?") != 0) return false;
     alma_pet_view_t v;
     alma_pet_get(&v);

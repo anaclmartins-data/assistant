@@ -33,6 +33,10 @@ int main(void)
     CHECK(alma_diag_parse("alma_sleep=wake", &o) == ALMA_DIAG_SLEEP_WAKE, "sleep wake");
     CHECK(alma_diag_parse("alma_settings?", &o) == ALMA_DIAG_SETTINGS_STATUS, "settings status");
     CHECK(alma_diag_parse("alma_portal?", &o) == ALMA_DIAG_PORTAL_STATUS, "portal status");
+    CHECK(alma_diag_parse("alma_ritual?", &o) == ALMA_DIAG_RITUAL_STATUS, "ritual status");
+    CHECK(alma_diag_parse("alma_ritual=goodnight", &o) == ALMA_DIAG_RITUAL_GOODNIGHT, "ritual goodnight");
+    CHECK(alma_diag_parse("alma_ritual=wake", &o) == ALMA_DIAG_RITUAL_WAKE, "ritual wake");
+    CHECK(alma_diag_parse("alma_ritual=skip", &o) == ALMA_DIAG_RITUAL_SKIP, "ritual skip");
     // Outfit: only one digit, 0..6, nothing after it.
     CHECK(alma_diag_parse("alma_pet=outfit:3", &o) == ALMA_DIAG_PET_OUTFIT && o == 3, "outfit 3 -> cold");
     CHECK(alma_diag_parse("alma_pet=outfit:0", &o) == ALMA_DIAG_PET_OUTFIT && o == 0, "outfit 0");
@@ -50,6 +54,7 @@ int main(void)
     CHECK(alma_diag_parse("alma_handle=tumble", &o) == ALMA_DIAG_NONE, "handle refused remotely");
     CHECK(alma_diag_parse("alma_sleep=deep", &o) == ALMA_DIAG_NONE, "sleep deep refused (no deep sleep)");
     CHECK(alma_diag_parse("alma_settings=brightness=80", &o) == ALMA_DIAG_NONE, "settings write refused remotely (portal only)");
+    CHECK(alma_diag_parse("alma_ritual=sleep", &o) == ALMA_DIAG_NONE, "ritual sleep refused (goodnight is the word)");
     CHECK(alma_diag_parse("alma_battery=100", &o) == ALMA_DIAG_NONE, "battery write refused");
     CHECK(alma_diag_parse("rm -rf /", &o) == ALMA_DIAG_NONE, "shell refused");
     CHECK(alma_diag_parse("", &o) == ALMA_DIAG_NONE, "empty refused");
@@ -84,6 +89,7 @@ int main(void)
     CHECK(strstr(buf, "update state 2 up to date") != NULL, "status has update state");
     CHECK(strstr(buf, "battery none (no battery)") != NULL, "status has no-battery line");
     CHECK(strstr(buf, "portal http://192.168.1.23/") != NULL, "status has portal URL");
+    CHECK(strstr(buf, "ritual idle") != NULL, "status has ritual line (NULL -> idle)");
     // Battery fitted: percentage, voltage, charging, level.
     s.batt_pct = 72; s.batt_mv = 4120; s.batt_charging = false; s.batt_level = "ok";
     alma_diag_format_status(buf, sizeof(buf), &s);

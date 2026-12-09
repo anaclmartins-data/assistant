@@ -30,16 +30,38 @@
 //     wake (alma_sleep.c).
 //   pin "" (no PIN, LAN trust only) or exactly 4 digits — the portal PIN.
 //     The PIN value is never printed, logged, or included in JSON/status.
+//   rituals_on / lullaby_on (defaults on) and wake_start / wake_end
+//     (defaults 06:00-10:00) — the sleepy/wake rituals (alma_ritual.c).
+//     Version 2 added these four fields, appended after pin so a v1 blob
+//     is a prefix of a v2 blob; alma_settings_migrate_v1() upgrades it
+//     (v1 blobs predate any release, but the migration is cheap insurance
+//     against a settings reset if the foundations ship first).
 //
-// The pure part (defaults, validation, query-string parsing, JSON) is
-// host-tested; the NVS load/save/apply part is ESP-only.
+// The pure part (defaults, validation, query-string parsing, JSON, v1
+// migration) is host-tested; the NVS load/save/apply part is ESP-only.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define ALMA_SETTINGS_MAGIC 0xA17E7701u
-#define ALMA_SETTINGS_VERSION 1
+#define ALMA_SETTINGS_VERSION 2
+
+// The v1 layout (foundations): every field up to and including pin, in
+// the same order. A stored v1 blob is magic + version 1 + this struct.
+typedef struct {
+    int brightness;
+    int volume;
+    int sleep_timeout_s;
+    int quiet_start;
+    int quiet_end;
+    float lat;
+    float lon;
+    int outfit_override;
+    bool tap_gestures;
+    int imu_wake_mg;
+    char pin[5];
+} alma_settings_v1_t;
 
 typedef struct {
     int brightness;       // 10..100
@@ -53,7 +75,15 @@ typedef struct {
     bool tap_gestures;    // default true
     int imu_wake_mg;      // 100..1000, default 350
     char pin[5];          // "" or exactly 4 digits, never logged
+    bool rituals_on;      // default true: goodnight/wake rituals run
+    bool lullaby_on;      // default true: lullaby before sleep (quiet)
+    int wake_start;       // 0..23, default 6 (gentle-wake window start)
+    int wake_end;         // 0..23, default 10 (gentle-wake window end)
 } alma_settings_t;
+
+// Upgrade a stored v1 blob to v2: v1 fields are kept as-is, the four
+// ritual fields take their defaults. Returns false when old is NULL.
+bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *out);
 
 void alma_settings_defaults(alma_settings_t *s);
 // Strict check for portal/console input: false + a reason in err when any

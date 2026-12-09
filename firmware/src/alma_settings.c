@@ -20,6 +20,29 @@ void alma_settings_defaults(alma_settings_t *s)
     s->tap_gestures = true;
     s->imu_wake_mg = 350;
     s->pin[0] = '\0';
+    s->rituals_on = true;
+    s->lullaby_on = true;
+    s->wake_start = 6;
+    s->wake_end = 10;
+}
+
+bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *out)
+{
+    if (!old || !out) return false;
+    alma_settings_defaults(out);
+    out->brightness = old->brightness;
+    out->volume = old->volume;
+    out->sleep_timeout_s = old->sleep_timeout_s;
+    out->quiet_start = old->quiet_start;
+    out->quiet_end = old->quiet_end;
+    out->lat = old->lat;
+    out->lon = old->lon;
+    out->outfit_override = old->outfit_override;
+    out->tap_gestures = old->tap_gestures;
+    out->imu_wake_mg = old->imu_wake_mg;
+    memcpy(out->pin, old->pin, sizeof(out->pin));
+    alma_settings_sanitise(out);   // a v1 blob predates the ritual rules
+    return true;
 }
 
 static void set_err(char *err, size_t cap, const char *msg)
@@ -43,6 +66,9 @@ bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap)
     if (s->lon < -180.0f || s->lon > 180.0f) { set_err(err, err_cap, "lon must be -180..180"); return false; }
     if (s->outfit_override < -1 || s->outfit_override > 6) { set_err(err, err_cap, "outfit must be -1..6"); return false; }
     if (s->imu_wake_mg < 100 || s->imu_wake_mg > 1000) { set_err(err, err_cap, "imu_wake_mg must be 100..1000"); return false; }
+    if (s->wake_start < 0 || s->wake_start > 23) { set_err(err, err_cap, "wake_start must be 0..23"); return false; }
+    if (s->wake_end < 0 || s->wake_end > 23) { set_err(err, err_cap, "wake_end must be 0..23"); return false; }
+    if (s->wake_start == s->wake_end) { set_err(err, err_cap, "wake_start and wake_end must differ"); return false; }
     size_t pin_len = strlen(s->pin);
     if (pin_len != 0 && pin_len != 4) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
     for (size_t i = 0; i < pin_len; i++) {
@@ -66,6 +92,9 @@ void alma_settings_sanitise(alma_settings_t *s)
     if (s->lon < -180.0f || s->lon > 180.0f) s->lon = -0.12f;
     s->outfit_override = clampi(s->outfit_override, -1, 6);
     s->imu_wake_mg = clampi(s->imu_wake_mg, 100, 1000);
+    s->wake_start = clampi(s->wake_start, 0, 23);
+    s->wake_end = clampi(s->wake_end, 0, 23);
+    if (s->wake_start == s->wake_end) { s->wake_start = 6; s->wake_end = 10; }
     size_t pin_len = strnlen(s->pin, sizeof(s->pin));
     if (pin_len != 0 && pin_len != 4) s->pin[0] = '\0';
     for (size_t i = 0; i < pin_len && s->pin[0]; i++) {
@@ -190,6 +219,18 @@ bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *er
         } else if (!strcmp(key, "imu_wake_mg")) {
             if (!parse_int(val, &iv)) { set_err(err, err_cap, "imu_wake_mg must be a number"); return false; }
             next.imu_wake_mg = iv;
+        } else if (!strcmp(key, "rituals")) {
+            if (!parse_bool(val, &bv)) { set_err(err, err_cap, "rituals must be on/off"); return false; }
+            next.rituals_on = bv;
+        } else if (!strcmp(key, "lullaby")) {
+            if (!parse_bool(val, &bv)) { set_err(err, err_cap, "lullaby must be on/off"); return false; }
+            next.lullaby_on = bv;
+        } else if (!strcmp(key, "wake_start")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "wake_start must be a number"); return false; }
+            next.wake_start = iv;
+        } else if (!strcmp(key, "wake_end")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "wake_end must be a number"); return false; }
+            next.wake_end = iv;
         } else if (!strcmp(key, "pin")) {
             if (strlen(val) >= sizeof(next.pin)) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
             memcpy(next.pin, val, strlen(val) + 1);
@@ -212,11 +253,14 @@ void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
     snprintf(buf, cap,
              "{\"brightness\":%d,\"volume\":%d,\"sleep_timeout_s\":%d,"
              "\"quiet_start\":%d,\"quiet_end\":%d,\"lat\":%.4f,\"lon\":%.4f,"
-             "\"outfit\":%d,\"tap_gestures\":%s,\"imu_wake_mg\":%d,\"pin_set\":%s}",
+             "\"outfit\":%d,\"tap_gestures\":%s,\"imu_wake_mg\":%d,\"pin_set\":%s,"
+             "\"rituals\":%s,\"lullaby\":%s,\"wake_start\":%d,\"wake_end\":%d}",
              s->brightness, s->volume, s->sleep_timeout_s,
              s->quiet_start, s->quiet_end, (double)s->lat, (double)s->lon,
              s->outfit_override, s->tap_gestures ? "true" : "false",
-             s->imu_wake_mg, s->pin[0] ? "true" : "false");
+             s->imu_wake_mg, s->pin[0] ? "true" : "false",
+             s->rituals_on ? "true" : "false", s->lullaby_on ? "true" : "false",
+             s->wake_start, s->wake_end);
 }
 
 #ifndef ALMA_SETTINGS_HOST_TEST
@@ -269,21 +313,44 @@ void alma_settings_init(void)
     nvs_flash_init();   // idempotent; the pet module does the same
     nvs_handle_t h;
     if (nvs_open("alma", NVS_READONLY, &h) == ESP_OK) {
-        stored_t st;
-        size_t n = sizeof(st);
-        if (nvs_get_blob(h, "settings", &st, &n) == ESP_OK && n == sizeof(st)
-            && st.magic == ALMA_SETTINGS_MAGIC && st.version == ALMA_SETTINGS_VERSION) {
-            s_settings = st.settings;
-            alma_settings_sanitise(&s_settings);
+        // The stored blob may be v1 (foundations) or v2 (rituals). A v1
+        // blob is upgraded in place: v1 fields are kept, the four ritual
+        // fields take their defaults, and the upgraded blob is saved so
+        // the migration only ever runs once.
+        typedef struct { uint32_t magic; uint32_t version; alma_settings_v1_t settings; } stored_v1_t;
+        uint8_t raw[sizeof(stored_t)];
+        size_t n = sizeof(raw);
+        bool migrated = false;
+        if (nvs_get_blob(h, "settings", raw, &n) == ESP_OK) {
+            uint32_t magic = 0, version = 0;
+            if (n >= 8) { memcpy(&magic, raw, 4); memcpy(&version, raw + 4, 4); }
+            if (magic == ALMA_SETTINGS_MAGIC && version == ALMA_SETTINGS_VERSION
+                && n == sizeof(stored_t)) {
+                stored_t st;
+                memcpy(&st, raw, sizeof(st));
+                s_settings = st.settings;
+                alma_settings_sanitise(&s_settings);
+            } else if (magic == ALMA_SETTINGS_MAGIC && version == 1
+                       && n == sizeof(stored_v1_t)) {
+                stored_v1_t old;
+                memcpy(&old, raw, sizeof(old));
+                if (alma_settings_migrate_v1(&old.settings, &s_settings)) {
+                    ESP_LOGI(TAG, "upgraded settings v1 -> v2 (ritual defaults)");
+                    migrated = true;
+                }
+            }
         }
         nvs_close(h);
+        if (migrated) save();   // persist the upgraded blob
     }
     s_loaded = true;
     apply(&s_settings);
-    ESP_LOGI(TAG, "ready: brightness %d volume %d quiet %02d-%02d lat %.2f lon %.2f outfit %d taps %s pin %s",
+    ESP_LOGI(TAG, "ready: brightness %d volume %d quiet %02d-%02d lat %.2f lon %.2f outfit %d taps %s pin %s rituals %s lullaby %s wake %02d-%02d",
              s_settings.brightness, s_settings.volume, s_settings.quiet_start, s_settings.quiet_end,
              (double)s_settings.lat, (double)s_settings.lon, s_settings.outfit_override,
-             s_settings.tap_gestures ? "on" : "off", s_settings.pin[0] ? "set" : "not set");
+             s_settings.tap_gestures ? "on" : "off", s_settings.pin[0] ? "set" : "not set",
+             s_settings.rituals_on ? "on" : "off", s_settings.lullaby_on ? "on" : "off",
+             s_settings.wake_start, s_settings.wake_end);
 }
 
 alma_settings_t alma_settings_get(void)
@@ -320,7 +387,7 @@ bool alma_settings_console(const char *line)
     const char *a = line + sizeof(P) - 1;
     if (strcmp(a, "?") != 0) return false;
     alma_settings_t s = alma_settings_get();
-    char json[256];
+    char json[384];
     alma_settings_to_json(&s, json, sizeof(json));
     printf("@alma_settings %s\n", json);
     fflush(stdout);

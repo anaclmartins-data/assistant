@@ -119,6 +119,9 @@ static void apply_level(alma_batt_level_t level, const alma_batt_reading_t *r)
         // Sleep to stretch the charge: pet sleep + screen dark (the SDK's
         // light sleep). Touch still wakes her; the low-battery sleep is a
         // normal sleep, not a power-off, so nothing is lost.
+        // Deliberately NOT the goodnight ritual (alma_ritual_goodnight):
+        // when the cell is nearly dead, silence and speed matter more
+        // than a lullaby — this goes straight to sleep.
         ESP_LOGW(TAG, "battery very low: %d%% %dmV, sleeping to save charge", r->pct, r->mv);
         muse_state_set_hint("Battery very low — sleeping");
         alma_sleep_enter("low battery");

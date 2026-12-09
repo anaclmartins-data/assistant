@@ -29,8 +29,11 @@ run "battery (thresholds + sustained-critical + runtime)" \
 run "sleep (wake-on-pickup classifier)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_sleep_test.c -o /tmp/alma_sleep_test && /tmp/alma_sleep_test'
 
-run "settings (defaults + validation + query parsing + JSON)" \
+run "settings (defaults + validation + query parsing + JSON + v1 migration)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_settings_test.c -o /tmp/alma_settings_test && /tmp/alma_settings_test'
+
+run "rituals (state machine + lines + lullaby)" \
+    bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_ritual_test.c -o /tmp/alma_ritual_test && /tmp/alma_ritual_test'
 
 run "manifest script (build-time check, good + bad cases)" \
     bash -c 'set -e

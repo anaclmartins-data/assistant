@@ -15,7 +15,7 @@
 // rate-limits accepted console lines (2 s apart). The list is: alma_pet?,
 // alma_pet=feed|pet|sleep|wake|outfit:0-6, alma_weather?|=refresh,
 // alma_update?|=check|=install, alma_battery?, alma_sleep?|=sleep|=wake,
-// alma_settings?, alma_portal?.
+// alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -43,6 +43,10 @@ typedef enum {
     ALMA_DIAG_SLEEP_WAKE,      // "alma_sleep=wake"
     ALMA_DIAG_SETTINGS_STATUS, // "alma_settings?"
     ALMA_DIAG_PORTAL_STATUS,   // "alma_portal?"
+    ALMA_DIAG_RITUAL_STATUS,   // "alma_ritual?"
+    ALMA_DIAG_RITUAL_GOODNIGHT, // "alma_ritual=goodnight"
+    ALMA_DIAG_RITUAL_WAKE,     // "alma_ritual=wake"
+    ALMA_DIAG_RITUAL_SKIP,     // "alma_ritual=skip"
 } alma_diag_action_t;
 
 // Parse one remote console line. Returns the action, or ALMA_DIAG_NONE.
@@ -77,6 +81,7 @@ typedef struct {
     bool batt_charging;
     const char *batt_level;    // "none" / "ok" / "warn" / "low" / "critical"
     const char *portal_url;    // "http://192.168.1.23/" or "" when Wi-Fi is down
+    const char *ritual_state;  // "idle" / "winding down" / "sleeping" / "waking", or NULL = idle
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

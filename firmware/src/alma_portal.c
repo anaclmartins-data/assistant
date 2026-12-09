@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "alma_pet.h"
+#include "alma_ritual.h"
 #include "alma_settings.h"
 #include "alma_weather.h"
 #include "esp_app_desc.h"
@@ -75,10 +76,20 @@ static const char PAGE[] =
     "<label>Tap gestures (pet / feed / sleep)<select name=tap_gestures>"
     "<option value=on%s>On</option><option value=off%s>Off (buttons still work)</option></select></label>"
     "<label>Pickup wake sensitivity, milli-g (100-1000, lower = easier to wake)<input name=imu_wake_mg type=number min=100 max=1000 value=%d></label>"
+    "<label>Rituals (goodnight / wake-up)<select name=rituals>"
+    "<option value=on%s>On</option><option value=off%s>Off (sleep/wake still work, silently)</option></select></label>"
+    "<label>Lullaby before sleep<select name=lullaby>"
+    "<option value=on%s>On (quiet)</option><option value=off%s>Off</option></select></label>"
+    "<label>Gentle wake window start (0-23)<input name=wake_start type=number min=0 max=23 value=%d></label>"
+    "<label>Gentle wake window end (0-23)<input name=wake_end type=number min=0 max=23 value=%d></label>"
     "<label>Portal PIN (4 digits, blank = keep current)<input name=pin type=password inputmode=numeric maxlength=4 value=''></label>"
     "<label><input type=checkbox name=clear_pin value=1> Remove the PIN</label>"
     "<input type=hidden name=auth_pin value='%s'>"
     "<button type=submit>Save settings</button></form>"
+    "<form method=post action='/ritual'>"
+    "<input type=hidden name=auth_pin value='%s'>"
+    "<button type=submit name=action value=goodnight>Put Alma to sleep</button> "
+    "<button type=submit name=action value=wake>Wake Alma up</button></form>"
     "<p class=small>Only reachable on your home Wi-Fi. %s</p>"
     "</body></html>";
 
@@ -86,7 +97,7 @@ static esp_err_t get_root(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "text/plain", "Forbidden: a PIN is set on this portal.");
     alma_settings_t s = alma_settings_get();
-    char *page = malloc(6144);
+    char *page = malloc(8192);
     if (!page) return send_text(req, 400, "text/plain", "Out of memory.");
     char pin_q[16] = "";
     char auth[8] = "";
@@ -102,13 +113,15 @@ static esp_err_t get_root(httpd_req_t *req)
         char saved[8];
         if (httpd_query_key_value(query, "saved", saved, sizeof(saved)) == ESP_OK)
             snprintf(msg, sizeof(msg), "<p class=ok>Saved.</p>");
+        else if (httpd_query_key_value(query, "ritual", saved, sizeof(saved)) == ESP_OK)
+            snprintf(msg, sizeof(msg), "<p class=ok>Done.</p>");
     }
     const char *sel = " selected";
     const char *no = "";
     char url[64];
     alma_portal_url(url, sizeof(url));
     const esp_app_desc_t *desc = esp_app_get_description();
-    int n = snprintf(page, 6144, PAGE,
+    int n = snprintf(page, 8192, PAGE,
                      desc ? desc->version : "?", url, pin_q, msg, "",
                      s.brightness, s.volume, s.sleep_timeout_s,
                      s.quiet_start, s.quiet_end, (double)s.lat, (double)s.lon,
@@ -117,7 +130,11 @@ static esp_err_t get_root(httpd_req_t *req)
                      s.outfit_override == 3 ? sel : no, s.outfit_override == 4 ? sel : no,
                      s.outfit_override == 5 ? sel : no, s.outfit_override == 6 ? sel : no,
                      s.tap_gestures ? sel : no, s.tap_gestures ? no : sel,
-                     s.imu_wake_mg, auth,
+                     s.imu_wake_mg,
+                     s.rituals_on ? sel : no, s.rituals_on ? no : sel,
+                     s.lullaby_on ? sel : no, s.lullaby_on ? no : sel,
+                     s.wake_start, s.wake_end,
+                     auth, auth,
                      s.pin[0] ? "A PIN is set." : "No PIN is set — anyone on your Wi-Fi can open this page.");
     (void)n;
     esp_err_t err = httpd_resp_set_type(req, "text/html");
@@ -130,9 +147,25 @@ static esp_err_t get_api(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "application/json", "{\"error\":\"forbidden\"}");
     alma_settings_t s = alma_settings_get();
-    char json[256];
+    char json[384];
     alma_settings_to_json(&s, json, sizeof(json));
     return send_text(req, 200, "application/json", json);
+}
+
+// The submitted auth_pin must match the stored PIN (when one is set).
+// The PIN itself is never logged.
+static bool body_pin_ok(const char *body, const alma_settings_t *cur)
+{
+    if (!cur->pin[0]) return true;
+    const char *p = strstr(body, "auth_pin=");
+    char auth[16] = "";
+    if (p) {
+        p += strlen("auth_pin=");
+        size_t i = 0;
+        while (p[i] && p[i] != '&' && i + 1 < sizeof(auth)) { auth[i] = p[i]; i++; }
+        auth[i] = '\0';
+    }
+    return strcmp(auth, cur->pin) == 0;
 }
 
 static esp_err_t post_settings(httpd_req_t *req)
@@ -150,20 +183,9 @@ static esp_err_t post_settings(httpd_req_t *req)
         return send_text(req, 400, "text/plain", "Could not read the form.");
     }
     body[got] = '\0';
-    if (cur.pin[0]) {
-        // The submitted auth_pin must match the stored PIN.
-        const char *p = strstr(body, "auth_pin=");
-        char auth[16] = "";
-        if (p) {
-            p += strlen("auth_pin=");
-            size_t i = 0;
-            while (p[i] && p[i] != '&' && i + 1 < sizeof(auth)) { auth[i] = p[i]; i++; }
-            auth[i] = '\0';
-        }
-        if (strcmp(auth, cur.pin) != 0) {
-            free(body);
-            return send_text(req, 403, "text/plain", "Forbidden: wrong PIN.");
-        }
+    if (!body_pin_ok(body, &cur)) {
+        free(body);
+        return send_text(req, 403, "text/plain", "Forbidden: wrong PIN.");
     }
     alma_settings_t next = cur;
     char err[96] = "";
@@ -221,6 +243,41 @@ static esp_err_t post_settings(httpd_req_t *req)
     return httpd_resp_send(req, NULL, 0);
 }
 
+// The Sleep / Wake buttons on the portal page: POST /ritual with
+// action=goodnight or action=wake. PIN-gated like the settings form.
+// The ritual itself is short and non-blocking (see alma_ritual.c), so
+// this handler just starts it and redirects back to the form.
+static esp_err_t post_ritual(httpd_req_t *req)
+{
+    alma_settings_t cur = alma_settings_get();
+    int len = req->content_len;
+    if (len <= 0 || len > 256) return send_text(req, 400, "text/plain", "Bad request.");
+    char *body = malloc((size_t)len + 1);
+    if (!body) return send_text(req, 400, "text/plain", "Out of memory.");
+    int got = httpd_req_recv(req, body, (size_t)len);
+    if (got <= 0) {
+        free(body);
+        return send_text(req, 400, "text/plain", "Could not read the form.");
+    }
+    body[got] = '\0';
+    if (!body_pin_ok(body, &cur)) {
+        free(body);
+        return send_text(req, 403, "text/plain", "Forbidden: wrong PIN.");
+    }
+    bool goodnight = strstr(body, "action=goodnight") != NULL;
+    bool wake = strstr(body, "action=wake") != NULL;
+    free(body);
+    if (goodnight) alma_ritual_goodnight("portal");
+    else if (wake) alma_ritual_wake("portal");
+    else return send_text(req, 400, "text/plain", "Bad request: want action=goodnight or action=wake.");
+    httpd_resp_set_status(req, "303 See Other");
+    char loc[96];
+    if (cur.pin[0]) snprintf(loc, sizeof(loc), "/?ritual=1&pin=%s", cur.pin);
+    else snprintf(loc, sizeof(loc), "/?ritual=1");
+    httpd_resp_set_hdr(req, "Location", loc);
+    return httpd_resp_send(req, NULL, 0);
+}
+
 static bool start_once(void)
 {
     if (s_server) return true;
@@ -237,9 +294,11 @@ static bool start_once(void)
     static const httpd_uri_t root = { .uri = "/", .method = HTTP_GET, .handler = get_root };
     static const httpd_uri_t api = { .uri = "/api/settings", .method = HTTP_GET, .handler = get_api };
     static const httpd_uri_t save = { .uri = "/settings", .method = HTTP_POST, .handler = post_settings };
+    static const httpd_uri_t ritual = { .uri = "/ritual", .method = HTTP_POST, .handler = post_ritual };
     httpd_register_uri_handler(s_server, &root);
     httpd_register_uri_handler(s_server, &api);
     httpd_register_uri_handler(s_server, &save);
+    httpd_register_uri_handler(s_server, &ritual);
     char url[64];
     alma_portal_url(url, sizeof(url));
     ESP_LOGI(TAG, "ready: %s (LAN only; set a PIN in the form to lock it)", url);

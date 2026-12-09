@@ -17,6 +17,7 @@
 #include "alma_pet.h"
 #include "alma_ritual.h"
 #include "alma_settings.h"
+#include "alma_spinner.h"
 #include "alma_weather.h"
 #include "esp_timer.h"
 
@@ -27,10 +28,17 @@
 static lv_obj_t *s_bar[ALMA_NEED_COUNT];
 static lv_obj_t *s_sleep_lbl, *s_info_lbl, *s_diag_lbl;
 static lv_obj_t *s_feed_btn, *s_sleep_btn;
+static lv_obj_t *s_face;   // the face tile, handed to the spinner so it can open its panel
 static lv_obj_t *s_line_lbl;      // ritual line, hidden unless a ritual is showing it
 static lv_timer_t *s_line_timer;
 static char s_line_text[192];     // pending line text (applied on the LVGL task)
 static int s_line_secs;
+// Long-press entry state (canvas touch, alma_ui_canvas_event below).
+static int64_t s_press_us;
+static int s_press_x, s_press_y;
+static int s_press_moved_px;
+static bool s_press_down;
+static bool s_suppress_tap;   // this press was a hold: its CLICKED (if any) is not a pet
 
 // LVGL is not thread-safe: the ritual task, the pet timer and the portal
 // all run on other tasks, so show/hide never touch LVGL objects directly.
@@ -85,6 +93,9 @@ static void on_feed(lv_event_t *e) { (void)e; alma_pet_feed(); }
 static void on_sleep(lv_event_t *e)
 {
     (void)e;
+    // Sleep from the game: put the toy away first, then the goodnight
+    // ritual runs as usual (the panel is gone by the time she sleeps).
+    alma_spinner_close_ui();
     alma_pet_view_t v;
     alma_pet_get(&v);
     // Sleep/wake goes through the ritual: a goodnight wind-down on the
@@ -92,6 +103,53 @@ static void on_sleep(lv_event_t *e)
     // rituals are off in settings).
     if (v.sleeping) alma_ritual_wake("button");
     else alma_ritual_goodnight("button");
+}
+
+/*
+ * The fidget spinner's entry gesture, on the face canvas (registered in
+ * the SDK patch; this runs on the LVGL task).
+ *
+ * Hold Alma's face for >= 900 ms without moving more than 24 px and the
+ * spinner opens. It cannot clash with the care taps: taps are CLICKED
+ * events, and LVGL does not send CLICKED after a long press, so a hold
+ * never pets, feeds or sleeps her. A drag is a volume swipe (the SDK
+ * claims vertical drags) or a flick inside the game, and moving more
+ * than 24 px vetoes the entry. A hold while she is asleep does nothing
+ * — a tap (or pickup, or the Sleep button) wakes her first.
+ */
+void alma_ui_canvas_event(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) return;
+    lv_point_t pt;
+    lv_indev_get_point(indev, &pt);
+    int64_t now_us = esp_timer_get_time();
+    if (code == LV_EVENT_PRESSED) {
+        s_press_down = true;
+        s_press_us = now_us;
+        s_press_x = pt.x;
+        s_press_y = pt.y;
+        s_press_moved_px = 0;
+    } else if (code == LV_EVENT_PRESSING) {
+        if (!s_press_down) return;
+        int dx = pt.x - s_press_x, dy = pt.y - s_press_y;
+        int d = dx < 0 ? -dx : dx;
+        int e2 = dy < 0 ? -dy : dy;
+        if (d + e2 > s_press_moved_px) s_press_moved_px = d + e2;   // Manhattan distance is enough here
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (!s_press_down) return;
+        s_press_down = false;
+        if (alma_spinner_is_open()) return;   // already playing
+        if (!alma_spinner_long_press((now_us - s_press_us) / 1000, s_press_moved_px)) return;
+        // A hold is not a tap: if LVGL still sends a CLICKED for this
+        // press, alma_ui_tap() must ignore it (no pet/feed/sleep).
+        s_suppress_tap = true;
+        alma_pet_view_t v;
+        alma_pet_get(&v);
+        if (v.sleeping) return;
+        alma_spinner_open_ui();
+    }
 }
 
 static lv_obj_t *mini_button(lv_obj_t *face, const char *text, lv_align_t al, int x, lv_event_cb_t cb, lv_obj_t **lbl)
@@ -127,6 +185,15 @@ static lv_obj_t *mini_button(lv_obj_t *face, const char *text, lv_align_t al, in
  */
 void alma_ui_tap(void)
 {
+    // A hold that opened (or tried to open) the game is not a pet: its
+    // CLICKED, if LVGL sends one, is swallowed here.
+    if (s_suppress_tap) {
+        s_suppress_tap = false;
+        return;
+    }
+    // While the spinner is open, taps on the face belong to the game
+    // (the panel handles them); they must not pet, feed or sleep her.
+    if (alma_spinner_is_open()) return;
     // A tap during the goodnight wind-down cancels it: Ana changed her
     // mind, so Alma stays up. The tap then still counts as a pet below.
     if (alma_ritual_winding_down()) alma_ritual_skip();
@@ -201,6 +268,8 @@ static void refresh(lv_timer_t *t)
 
 void alma_ui_build(lv_obj_t *face)
 {
+    s_face = face;
+    alma_spinner_set_face(face);   // the game opens its panel on the face
     s_feed_btn = mini_button(face, "Feed", LV_ALIGN_BOTTOM_LEFT, 10, on_feed, NULL);
     s_sleep_btn = mini_button(face, "Sleep", LV_ALIGN_BOTTOM_RIGHT, -10, on_sleep, &s_sleep_lbl);
     /* Buttons must stay above the answer layer even if the build order

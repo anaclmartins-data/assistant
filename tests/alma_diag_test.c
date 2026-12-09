@@ -37,6 +37,12 @@ int main(void)
     CHECK(alma_diag_parse("alma_ritual=goodnight", &o) == ALMA_DIAG_RITUAL_GOODNIGHT, "ritual goodnight");
     CHECK(alma_diag_parse("alma_ritual=wake", &o) == ALMA_DIAG_RITUAL_WAKE, "ritual wake");
     CHECK(alma_diag_parse("alma_ritual=skip", &o) == ALMA_DIAG_RITUAL_SKIP, "ritual skip");
+    CHECK(alma_diag_parse("alma_spinner?", &o) == ALMA_DIAG_SPINNER_STATUS, "spinner status");
+    CHECK(alma_diag_parse("alma_spinner=open", &o) == ALMA_DIAG_SPINNER_OPEN, "spinner open");
+    CHECK(alma_diag_parse("alma_spinner=close", &o) == ALMA_DIAG_SPINNER_CLOSE, "spinner close");
+    CHECK(alma_diag_parse("alma_spinner=spin:300", &o) == ALMA_DIAG_SPINNER_SPIN && o == 300, "spinner spin 300");
+    CHECK(alma_diag_parse("alma_spinner=spin:1719", &o) == ALMA_DIAG_SPINNER_SPIN && o == 1719, "spinner spin max");
+    CHECK(alma_diag_parse("alma_spinner=reset-best", &o) == ALMA_DIAG_SPINNER_RESET, "spinner reset-best");
     // Outfit: only one digit, 0..6, nothing after it.
     CHECK(alma_diag_parse("alma_pet=outfit:3", &o) == ALMA_DIAG_PET_OUTFIT && o == 3, "outfit 3 -> cold");
     CHECK(alma_diag_parse("alma_pet=outfit:0", &o) == ALMA_DIAG_PET_OUTFIT && o == 0, "outfit 0");
@@ -55,6 +61,14 @@ int main(void)
     CHECK(alma_diag_parse("alma_sleep=deep", &o) == ALMA_DIAG_NONE, "sleep deep refused (no deep sleep)");
     CHECK(alma_diag_parse("alma_settings=brightness=80", &o) == ALMA_DIAG_NONE, "settings write refused remotely (portal only)");
     CHECK(alma_diag_parse("alma_ritual=sleep", &o) == ALMA_DIAG_NONE, "ritual sleep refused (goodnight is the word)");
+    CHECK(alma_diag_parse("alma_spinner=spin:0", &o) == ALMA_DIAG_NONE, "spinner spin 0 refused");
+    CHECK(alma_diag_parse("alma_spinner=spin:1720", &o) == ALMA_DIAG_NONE, "spinner spin over max refused");
+    CHECK(alma_diag_parse("alma_spinner=spin:99999", &o) == ALMA_DIAG_NONE, "spinner spin 5 digits refused");
+    CHECK(alma_diag_parse("alma_spinner=spin:abc", &o) == ALMA_DIAG_NONE, "spinner spin non-numeric refused");
+    CHECK(alma_diag_parse("alma_spinner=spin:", &o) == ALMA_DIAG_NONE, "spinner spin empty refused");
+    CHECK(alma_diag_parse("alma_spinner=spin:300 ", &o) == ALMA_DIAG_NONE, "spinner spin trailing space refused");
+    CHECK(alma_diag_parse("alma_spinner=delete", &o) == ALMA_DIAG_NONE, "spinner unknown verb refused");
+    CHECK(alma_diag_parse("alma_spinner=reset", &o) == ALMA_DIAG_NONE, "spinner reset refused (reset-best is the word)");
     CHECK(alma_diag_parse("alma_battery=100", &o) == ALMA_DIAG_NONE, "battery write refused");
     CHECK(alma_diag_parse("rm -rf /", &o) == ALMA_DIAG_NONE, "shell refused");
     CHECK(alma_diag_parse("", &o) == ALMA_DIAG_NONE, "empty refused");
@@ -90,6 +104,10 @@ int main(void)
     CHECK(strstr(buf, "battery none (no battery)") != NULL, "status has no-battery line");
     CHECK(strstr(buf, "portal http://192.168.1.23/") != NULL, "status has portal URL");
     CHECK(strstr(buf, "ritual idle") != NULL, "status has ritual line (NULL -> idle)");
+    CHECK(strstr(buf, "spinner best 0 rpm (closed)") != NULL, "status has spinner line (0, closed)");
+    s.spinner_best_rpm = 512; s.spinner_open = true;
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "spinner best 512 rpm (open)") != NULL, "status has spinner open line");
     // Battery fitted: percentage, voltage, charging, level.
     s.batt_pct = 72; s.batt_mv = 4120; s.batt_charging = false; s.batt_level = "ok";
     alma_diag_format_status(buf, sizeof(buf), &s);

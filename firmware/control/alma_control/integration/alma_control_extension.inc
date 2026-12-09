@@ -27,6 +27,7 @@ extern "C" {
 #include "alma_ritual.h"
 #include "alma_settings.h"
 #include "alma_sleep.h"
+#include "alma_spinner.h"
 #include "alma_update.h"
 #include "alma_weather.h"
 }
@@ -82,6 +83,8 @@ void fill_status(cJSON *payload)
     cJSON_AddStringToObject(payload, "batt_level", alma_batt_level_name(batt.level));
     cJSON_AddStringToObject(payload, "portal_url", portal);
     cJSON_AddStringToObject(payload, "ritual_state", alma_ritual_state_name(alma_ritual_state()));
+    cJSON_AddNumberToObject(payload, "spinner_best_rpm", (double)alma_spinner_best_rpm());
+    cJSON_AddBoolToObject(payload, "spinner_open", alma_spinner_is_open());
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -111,6 +114,8 @@ void fill_status(cJSON *payload)
     s.batt_level = alma_batt_level_name(batt.level);
     s.portal_url = portal;
     s.ritual_state = alma_ritual_state_name(alma_ritual_state());
+    s.spinner_best_rpm = alma_spinner_best_rpm();
+    s.spinner_open = alma_spinner_is_open();
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -159,6 +164,11 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_RITUAL_GOODNIGHT: return "alma_ritual=goodnight";
     case ALMA_DIAG_RITUAL_WAKE: return "alma_ritual=wake";
     case ALMA_DIAG_RITUAL_SKIP: return "alma_ritual=skip";
+    case ALMA_DIAG_SPINNER_STATUS: return "alma_spinner?";
+    case ALMA_DIAG_SPINNER_OPEN: return "alma_spinner=open";
+    case ALMA_DIAG_SPINNER_CLOSE: return "alma_spinner=close";
+    case ALMA_DIAG_SPINNER_SPIN: return "alma_spinner=spin:RPM";
+    case ALMA_DIAG_SPINNER_RESET: return "alma_spinner=reset-best";
     default: return "none";
     }
 }
@@ -251,6 +261,11 @@ static bool alma_invoke(const char *command, cJSON *params,
         case ALMA_DIAG_RITUAL_STATUS: case ALMA_DIAG_RITUAL_GOODNIGHT:
         case ALMA_DIAG_RITUAL_WAKE: case ALMA_DIAG_RITUAL_SKIP:
             handled = alma_ritual_console(line);
+            break;
+        case ALMA_DIAG_SPINNER_STATUS: case ALMA_DIAG_SPINNER_OPEN:
+        case ALMA_DIAG_SPINNER_CLOSE: case ALMA_DIAG_SPINNER_SPIN:
+        case ALMA_DIAG_SPINNER_RESET:
+            handled = alma_spinner_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:
             // No console handler: the fresh status below already carries

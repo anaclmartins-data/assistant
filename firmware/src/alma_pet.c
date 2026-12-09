@@ -209,6 +209,22 @@ void alma_pet_feed(void) {
     save();
 }
 
+void alma_pet_play_reward(int happy_delta, int energy_delta) {
+    // A game reward, e.g. one good fidget spin: a little happiness for
+    // playing, a little energy spent. Both are clamped to their ranges
+    // (health never below 10, everything 0..100) and saved, exactly
+    // like a feed or a pet. Mood is NOT set here: it is derived from
+    // the needs by mood_of(), so a reward can only nudge her towards
+    // excited, never force it. Growth is untouched (powered-on minutes).
+    taskENTER_CRITICAL(&s_lock);
+    s_b.need[ALMA_NEED_HAPPY] = clampf(s_b.need[ALMA_NEED_HAPPY] + (float)happy_delta, 0, 100);
+    s_b.need[ALMA_NEED_ENERGY] = clampf(s_b.need[ALMA_NEED_ENERGY] + (float)energy_delta, 0, 100);
+    taskEXIT_CRITICAL(&s_lock);
+    touch_state();
+    push_look();
+    save();
+}
+
 void alma_pet_pet(void) {
     int64_t now = esp_timer_get_time();
     if (now - s_last_pet_us < 3000000) return;   // one pet per 3 s counts

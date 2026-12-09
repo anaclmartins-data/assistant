@@ -82,6 +82,10 @@ static const char PAGE[] =
     "<option value=on%s>On (quiet)</option><option value=off%s>Off</option></select></label>"
     "<label>Gentle wake window start (0-23)<input name=wake_start type=number min=0 max=23 value=%d></label>"
     "<label>Gentle wake window end (0-23)<input name=wake_end type=number min=0 max=23 value=%d></label>"
+    "<label>Fidget spinner game<select name=spinner>"
+    "<option value=on%s>On (hold Alma's face to play)</option><option value=off%s>Off</option></select></label>"
+    "<label>Spinner tick sound<select name=spinner_sound>"
+    "<option value=on%s>On</option><option value=off%s>Off (silent)</option></select></label>"
     "<label>Portal PIN (4 digits, blank = keep current)<input name=pin type=password inputmode=numeric maxlength=4 value=''></label>"
     "<label><input type=checkbox name=clear_pin value=1> Remove the PIN</label>"
     "<input type=hidden name=auth_pin value='%s'>"
@@ -90,6 +94,7 @@ static const char PAGE[] =
     "<input type=hidden name=auth_pin value='%s'>"
     "<button type=submit name=action value=goodnight>Put Alma to sleep</button> "
     "<button type=submit name=action value=wake>Wake Alma up</button></form>"
+    "<p class=small>Tip: hold Alma's face for a second to open the fidget spinner.</p>"
     "<p class=small>Only reachable on your home Wi-Fi. %s</p>"
     "</body></html>";
 
@@ -134,6 +139,8 @@ static esp_err_t get_root(httpd_req_t *req)
                      s.rituals_on ? sel : no, s.rituals_on ? no : sel,
                      s.lullaby_on ? sel : no, s.lullaby_on ? no : sel,
                      s.wake_start, s.wake_end,
+                     s.spinner_on ? sel : no, s.spinner_on ? no : sel,
+                     s.spinner_sound ? sel : no, s.spinner_sound ? no : sel,
                      auth, auth,
                      s.pin[0] ? "A PIN is set." : "No PIN is set — anyone on your Wi-Fi can open this page.");
     (void)n;
@@ -147,7 +154,7 @@ static esp_err_t get_api(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "application/json", "{\"error\":\"forbidden\"}");
     alma_settings_t s = alma_settings_get();
-    char json[384];
+    char json[448];
     alma_settings_to_json(&s, json, sizeof(json));
     return send_text(req, 200, "application/json", json);
 }

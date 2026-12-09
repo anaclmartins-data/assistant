@@ -34,6 +34,8 @@ int main(void)
     CHECK(d.rituals_on, "default rituals on");
     CHECK(d.lullaby_on, "default lullaby on");
     CHECK(d.wake_start == 6 && d.wake_end == 10, "default gentle wake 06-10");
+    CHECK(d.spinner_on, "default spinner on");
+    CHECK(d.spinner_sound, "default spinner sound on");
     CHECK(alma_settings_validate(&d, err, sizeof(err)), "defaults validate");
 
     // --- v1 migration: v1 fields kept, ritual fields take defaults.
@@ -54,8 +56,29 @@ int main(void)
     CHECK(strcmp(mig.pin, "1234") == 0, "v1 migration keeps the PIN");
     CHECK(mig.rituals_on && mig.lullaby_on && mig.wake_start == 6 && mig.wake_end == 10,
           "v1 migration gives ritual fields their defaults");
+    CHECK(mig.spinner_on && mig.spinner_sound,
+          "v1 migration gives spinner fields their defaults");
     CHECK(alma_settings_validate(&mig, err, sizeof(err)), "migrated settings validate");
     CHECK(!alma_settings_migrate_v1(NULL, &mig), "v1 migration rejects NULL");
+
+    // --- v2 migration: v2 fields kept, spinner fields take defaults.
+    alma_settings_v2_t old2;
+    memset(&old2, 0, sizeof(old2));
+    old2.brightness = 90; old2.volume = 40; old2.sleep_timeout_s = 60;
+    old2.quiet_start = 21; old2.quiet_end = 8; old2.lat = 51.0f; old2.lon = -0.2f;
+    old2.outfit_override = 1; old2.tap_gestures = true; old2.imu_wake_mg = 500;
+    snprintf(old2.pin, sizeof(old2.pin), "9876");
+    old2.rituals_on = false; old2.lullaby_on = false; old2.wake_start = 7; old2.wake_end = 9;
+    alma_settings_t mig2;
+    CHECK(alma_settings_migrate_v2(&old2, &mig2), "v2 migration succeeds");
+    CHECK(mig2.brightness == 90 && mig2.volume == 40, "v2 migration keeps brightness/volume");
+    CHECK(!mig2.rituals_on && !mig2.lullaby_on && mig2.wake_start == 7 && mig2.wake_end == 9,
+          "v2 migration keeps ritual fields");
+    CHECK(strcmp(mig2.pin, "9876") == 0, "v2 migration keeps the PIN");
+    CHECK(mig2.spinner_on && mig2.spinner_sound,
+          "v2 migration gives spinner fields their defaults");
+    CHECK(alma_settings_validate(&mig2, err, sizeof(err)), "v2-migrated settings validate");
+    CHECK(!alma_settings_migrate_v2(NULL, &mig2), "v2 migration rejects NULL");
 
     // --- quiet hours: overnight window wraps midnight; day window does not.
     CHECK(alma_settings_quiet_hours(&d, 22), "22:00 is quiet");
@@ -143,6 +166,17 @@ int main(void)
           && !q.rituals_on && !q.lullaby_on && q.wake_start == 7 && q.wake_end == 9,
           "query sets rituals/lullaby/wake window");
     q = d;
+    CHECK(alma_settings_parse_query("spinner=off&spinner_sound=off", &q, err, sizeof(err))
+          && !q.spinner_on && !q.spinner_sound,
+          "query sets spinner/spinner_sound off");
+    q = d;
+    CHECK(alma_settings_parse_query("spinner=on&spinner_sound=on", &q, err, sizeof(err))
+          && q.spinner_on && q.spinner_sound,
+          "query sets spinner/spinner_sound on");
+    q = d;
+    CHECK(!alma_settings_parse_query("spinner=maybe", &q, err, sizeof(err)) && q.spinner_on,
+          "bad spinner value rejected, settings unchanged");
+    q = d;
     CHECK(!alma_settings_parse_query("rituals=maybe", &q, err, sizeof(err)) && q.rituals_on,
           "bad rituals value rejected, settings unchanged");
     q = d;
@@ -187,6 +221,8 @@ int main(void)
     CHECK(strstr(json, "\"lullaby\":true") != NULL, "JSON has lullaby true");
     CHECK(strstr(json, "\"wake_start\":6") != NULL, "JSON has wake_start 6");
     CHECK(strstr(json, "\"wake_end\":10") != NULL, "JSON has wake_end 10");
+    CHECK(strstr(json, "\"spinner\":true") != NULL, "JSON has spinner true");
+    CHECK(strstr(json, "\"spinner_sound\":true") != NULL, "JSON has spinner_sound true");
     alma_settings_to_json(&d, json, sizeof(json));
     CHECK(strstr(json, "\"pin_set\":false") != NULL, "JSON says pin_set false without a PIN");
 

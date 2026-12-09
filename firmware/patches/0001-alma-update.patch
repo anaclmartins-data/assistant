@@ -137,12 +137,13 @@ diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
 index d3050f3..a19ce58 100644
 --- a/esp32/components/muse/muse_ui.c
 +++ b/esp32/components/muse/muse_ui.c
-@@ -1052,9 +1052,12 @@ static void build_button_icons(lv_obj_t *face)
+@@ -1052,9 +1052,13 @@ static void build_button_icons(lv_obj_t *face)
      lv_obj_align(s_aux_icon, a->align, a->x, a->y);
  }
  
 +extern void alma_ui_build(lv_obj_t *face);   /* Alma (main/alma_ui.c) */
 +extern void alma_ui_tap(void);               /* Alma (main/alma_ui.c): tap gestures */
++extern void alma_ui_canvas_event(lv_event_t *e); /* Alma: long-press entry for the spinner */
  static void on_canvas_clicked(lv_event_t *e)
  {
      (void)e;
@@ -150,6 +151,16 @@ index d3050f3..a19ce58 100644
      if (!s_volume_swipe.claimed) {
          muse_state_make_happy();
  #if CONFIG_MUSE_AVATAR_SYNC
+@@ -2070,8 +2070,9 @@ static void build_screen(void)
+     muse_image_init();
+     s_canvas = lv_image_create(face);
+     lv_image_set_src(s_canvas, &s_muse_src);
+     lv_obj_align(s_canvas, LV_ALIGN_CENTER, 0, s_big_y);
+     s_muse_y = s_big_y;
+     lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
+     lv_obj_add_event_cb(s_canvas, on_canvas_clicked, LV_EVENT_CLICKED, NULL);
++    lv_obj_add_event_cb(s_canvas, alma_ui_canvas_event, LV_EVENT_ALL, NULL);   /* Alma: long-press opens the spinner (alma_ui.c) */
+     if (muse_board->touch && muse_board->audio_init && !s_home) {   /* not on the v1.0 home: see build_screen's face */
 @@ -2262,6 +2265,7 @@ static void build_screen(void)
      }
  
@@ -162,7 +173,7 @@ diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
 index 8ea7608..8925a08 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,18 @@ set(GADGET_SRCS
+@@ -38,6 +38,19 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -178,6 +189,7 @@ index 8ea7608..8925a08 100644
 +    "alma_settings.c"
 +    "alma_portal.c"
 +    "alma_ritual.c"
++    "alma_spinner.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
@@ -205,7 +217,7 @@ diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
 index 1b75bc0..0178c83 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
-@@ -48,6 +48,14 @@
+@@ -48,6 +48,15 @@
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
@@ -217,10 +229,11 @@ index 1b75bc0..0178c83 100644
 +extern void alma_battery_init(void);
 +extern void alma_portal_init(void);
 +extern void alma_ritual_init(void);
++extern void alma_spinner_init(void);
  #endif
  #include "session_image.h"
  #include "mg_face.h"
-@@ -956,6 +963,14 @@ static bool console_line(const char *line) {
+@@ -956,6 +963,15 @@ static bool console_line(const char *line) {
  #endif
  
  void muse_glue_start(void) {
@@ -231,6 +244,7 @@ index 1b75bc0..0178c83 100644
 +    alma_battery_init();  // Alma: AXP2101 battery, low-battery sleep/power-off (alma_battery.c)
 +    alma_portal_init();   // Alma: settings web portal on Wi-Fi (alma_portal.c)
 +    alma_ritual_init();   // Alma: sleepy/wake rituals (alma_ritual.c) — after pet/sleep/settings
++    alma_spinner_init();  // Alma: fidget spinner game (alma_spinner.c) — after settings/pet
 +    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
@@ -239,7 +253,7 @@ diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
 index 3687f5d..57eb3db 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -18,6 +18,14 @@
+@@ -18,6 +18,15 @@
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
@@ -251,10 +265,11 @@ index 3687f5d..57eb3db 100644
 +extern bool alma_sleep_console(const char *line);
 +extern bool alma_settings_console(const char *line);
 +extern bool alma_ritual_console(const char *line);
++extern bool alma_spinner_console(const char *line);
  
  #include <stdio.h>
  #include <string.h>
-@@ -120,6 +127,14 @@ done:
+@@ -120,6 +127,15 @@ done:
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
@@ -265,6 +280,7 @@ index 3687f5d..57eb3db 100644
 +    if (alma_sleep_console(line)) return true;     // Alma: >alma_sleep?|=sleep|wake
 +    if (alma_settings_console(line)) return true;  // Alma: >alma_settings?
 +    if (alma_ritual_console(line)) return true;    // Alma: >alma_ritual?|=goodnight|=wake|=skip
++    if (alma_spinner_console(line)) return true;   // Alma: >alma_spinner?|=open|=close|=spin:RPM|=reset-best
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.

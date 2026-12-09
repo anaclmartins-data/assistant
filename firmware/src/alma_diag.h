@@ -15,7 +15,8 @@
 // rate-limits accepted console lines (2 s apart). The list is: alma_pet?,
 // alma_pet=feed|pet|sleep|wake|outfit:0-6, alma_weather?|=refresh,
 // alma_update?|=check|=install, alma_battery?, alma_sleep?|=sleep|=wake,
-// alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip.
+// alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip,
+// alma_spinner?|=open|=close|=spin:RPM|=reset-best.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -47,11 +48,21 @@ typedef enum {
     ALMA_DIAG_RITUAL_GOODNIGHT, // "alma_ritual=goodnight"
     ALMA_DIAG_RITUAL_WAKE,     // "alma_ritual=wake"
     ALMA_DIAG_RITUAL_SKIP,     // "alma_ritual=skip"
+    ALMA_DIAG_SPINNER_STATUS,  // "alma_spinner?"
+    ALMA_DIAG_SPINNER_OPEN,    // "alma_spinner=open"
+    ALMA_DIAG_SPINNER_CLOSE,   // "alma_spinner=close"
+    ALMA_DIAG_SPINNER_SPIN,    // "alma_spinner=spin:RPM"
+    ALMA_DIAG_SPINNER_RESET,   // "alma_spinner=reset-best"
 } alma_diag_action_t;
 
+// The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
+// "alma_spinner=spin:RPM" accepts 1..1719 and nothing else.
+#define ALMA_DIAG_SPINNER_MAX_RPM 1719
+
 // Parse one remote console line. Returns the action, or ALMA_DIAG_NONE.
-// *outfit is set only for ALMA_DIAG_PET_OUTFIT. Exact match only: trailing
-// spaces, extra words or a different number format are refused.
+// *outfit is set only for ALMA_DIAG_PET_OUTFIT (the outfit number) and
+// ALMA_DIAG_SPINNER_SPIN (the RPM). Exact match only: trailing spaces,
+// extra words or a different number format are refused.
 alma_diag_action_t alma_diag_parse(const char *line, int *outfit);
 
 // Outfit number -> short name ("none", "rain", "sun", "cold", "snow",
@@ -82,6 +93,8 @@ typedef struct {
     const char *batt_level;    // "none" / "ok" / "warn" / "low" / "critical"
     const char *portal_url;    // "http://192.168.1.23/" or "" when Wi-Fi is down
     const char *ritual_state;  // "idle" / "winding down" / "sleeping" / "waking", or NULL = idle
+    uint32_t spinner_best_rpm; // best fidget spin peak, RPM (0 = none yet)
+    bool spinner_open;         // the spinner game is on screen now
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

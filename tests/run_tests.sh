@@ -35,6 +35,9 @@ run "settings (defaults + validation + query parsing + JSON + v1 migration)" \
 run "rituals (state machine + lines + lullaby)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_ritual_test.c -o /tmp/alma_ritual_test && /tmp/alma_ritual_test'
 
+run "spinner (physics + drag/fling + reward/best + entry)" \
+    bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_spinner_test.c -o /tmp/alma_spinner_test -lm && /tmp/alma_spinner_test'
+
 run "manifest script (build-time check, good + bad cases)" \
     bash -c 'set -e
         printf "x" > /tmp/alma_fake.bin

@@ -36,8 +36,12 @@
 //     is a prefix of a v2 blob; alma_settings_migrate_v1() upgrades it
 //     (v1 blobs predate any release, but the migration is cheap insurance
 //     against a settings reset if the foundations ship first).
+//   spinner_on / spinner_sound (defaults on) — the fidget spinner game
+//     (alma_spinner.c). Version 3 appended these two fields after the
+//     ritual fields, so a v2 blob is a prefix of a v3 blob;
+//     alma_settings_migrate_v2() upgrades it the same way.
 //
-// The pure part (defaults, validation, query-string parsing, JSON, v1
+// The pure part (defaults, validation, query-string parsing, JSON, v1/v2
 // migration) is host-tested; the NVS load/save/apply part is ESP-only.
 #pragma once
 #include <stdbool.h>
@@ -45,7 +49,7 @@
 #include <stdint.h>
 
 #define ALMA_SETTINGS_MAGIC 0xA17E7701u
-#define ALMA_SETTINGS_VERSION 2
+#define ALMA_SETTINGS_VERSION 3
 
 // The v1 layout (foundations): every field up to and including pin, in
 // the same order. A stored v1 blob is magic + version 1 + this struct.
@@ -64,6 +68,24 @@ typedef struct {
 } alma_settings_v1_t;
 
 typedef struct {
+    int brightness;
+    int volume;
+    int sleep_timeout_s;
+    int quiet_start;
+    int quiet_end;
+    float lat;
+    float lon;
+    int outfit_override;
+    bool tap_gestures;
+    int imu_wake_mg;
+    char pin[5];
+    bool rituals_on;
+    bool lullaby_on;
+    int wake_start;
+    int wake_end;
+} alma_settings_v2_t;
+
+typedef struct {
     int brightness;       // 10..100
     int volume;           // 0..100
     int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
@@ -79,11 +101,16 @@ typedef struct {
     bool lullaby_on;      // default true: lullaby before sleep (quiet)
     int wake_start;       // 0..23, default 6 (gentle-wake window start)
     int wake_end;         // 0..23, default 10 (gentle-wake window end)
+    bool spinner_on;      // default true: fidget spinner game available
+    bool spinner_sound;   // default true: tick sound while spinning
 } alma_settings_t;
 
 // Upgrade a stored v1 blob to v2: v1 fields are kept as-is, the four
 // ritual fields take their defaults. Returns false when old is NULL.
 bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *out);
+// Upgrade a stored v2 blob to v3: v2 fields are kept as-is, the two
+// spinner fields take their defaults. Returns false when old is NULL.
+bool alma_settings_migrate_v2(const alma_settings_v2_t *old, alma_settings_t *out);
 
 void alma_settings_defaults(alma_settings_t *s);
 // Strict check for portal/console input: false + a reason in err when any

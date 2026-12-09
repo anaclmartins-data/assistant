@@ -34,6 +34,26 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_ritual=goodnight")) return ALMA_DIAG_RITUAL_GOODNIGHT;
     if (exact(line, "alma_ritual=wake")) return ALMA_DIAG_RITUAL_WAKE;
     if (exact(line, "alma_ritual=skip")) return ALMA_DIAG_RITUAL_SKIP;
+    if (exact(line, "alma_spinner?")) return ALMA_DIAG_SPINNER_STATUS;
+    if (exact(line, "alma_spinner=open")) return ALMA_DIAG_SPINNER_OPEN;
+    if (exact(line, "alma_spinner=close")) return ALMA_DIAG_SPINNER_CLOSE;
+    if (exact(line, "alma_spinner=reset-best")) return ALMA_DIAG_SPINNER_RESET;
+    // "alma_spinner=spin:RPM" — 1..4 digits, nothing after them, 1..1719.
+    const char sp[] = "alma_spinner=spin:";
+    size_t sn = sizeof(sp) - 1;
+    if (strncmp(line, sp, sn) == 0) {
+        size_t digits = 0;
+        int value = 0;
+        for (const char *p = line + sn; *p; p++) {
+            if (*p < '0' || *p > '9' || digits >= 4) return ALMA_DIAG_NONE;
+            value = value * 10 + (*p - '0');
+            digits++;
+        }
+        if (digits == 0) return ALMA_DIAG_NONE;
+        if (value < 1 || value > ALMA_DIAG_SPINNER_MAX_RPM) return ALMA_DIAG_NONE;
+        if (outfit) *outfit = value;
+        return ALMA_DIAG_SPINNER_SPIN;
+    }
     // "alma_pet=outfit:N" — exactly one digit, 0..6, nothing after it.
     const char p[] = "alma_pet=outfit:";
     size_t n = sizeof(p) - 1;
@@ -78,6 +98,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "needs hunger %u happy %u energy %u health %u\n"
              "mood %s sleeping %s stage %s age %umin\n"
              "ritual %s\n"
+             "spinner best %u rpm %s\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
              "battery %s\n"
@@ -95,6 +116,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              s->stage ? s->stage : "?",
              (unsigned)s->age_min,
              s->ritual_state ? s->ritual_state : "idle",
+             (unsigned)s->spinner_best_rpm, s->spinner_open ? "(open)" : "(closed)",
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,

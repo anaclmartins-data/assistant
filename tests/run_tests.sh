@@ -38,6 +38,9 @@ run "rituals (state machine + lines + lullaby)" \
 run "spinner (physics + drag/fling + reward/best + entry)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_spinner_test.c -o /tmp/alma_spinner_test -lm && /tmp/alma_spinner_test'
 
+run "intentions (morning prompt + ticks + breathing + lines)" \
+    bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_intentions_test.c -o /tmp/alma_intentions_test -lm && /tmp/alma_intentions_test'
+
 run "manifest script (build-time check, good + bad cases)" \
     bash -c 'set -e
         printf "x" > /tmp/alma_fake.bin

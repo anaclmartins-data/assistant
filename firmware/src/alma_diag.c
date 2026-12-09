@@ -38,6 +38,18 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_spinner=open")) return ALMA_DIAG_SPINNER_OPEN;
     if (exact(line, "alma_spinner=close")) return ALMA_DIAG_SPINNER_CLOSE;
     if (exact(line, "alma_spinner=reset-best")) return ALMA_DIAG_SPINNER_RESET;
+    if (exact(line, "alma_intentions?")) return ALMA_DIAG_INTENT_STATUS;
+    if (exact(line, "alma_intentions=open")) return ALMA_DIAG_INTENT_OPEN;
+    if (exact(line, "alma_intentions=close")) return ALMA_DIAG_INTENT_CLOSE;
+    if (exact(line, "alma_intentions=breathe")) return ALMA_DIAG_INTENT_BREATHE;
+    if (exact(line, "alma_intentions=done")) return ALMA_DIAG_INTENT_DONE;
+    // "alma_intentions=tick:N" — exactly one digit, 1..3, nothing after it.
+    const char ti[] = "alma_intentions=tick:";
+    size_t tn = sizeof(ti) - 1;
+    if (strncmp(line, ti, tn) == 0 && line[tn] >= '1' && line[tn] <= '3' && line[tn + 1] == '\0') {
+        if (outfit) *outfit = line[tn] - '0';
+        return ALMA_DIAG_INTENT_TICK;
+    }
     // "alma_spinner=spin:RPM" — 1..4 digits, nothing after them, 1..1719.
     const char sp[] = "alma_spinner=spin:";
     size_t sn = sizeof(sp) - 1;
@@ -99,6 +111,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "mood %s sleeping %s stage %s age %umin\n"
              "ritual %s\n"
              "spinner best %u rpm %s\n"
+             "intentions %s %d/3 ticks\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
              "battery %s\n"
@@ -117,6 +130,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              (unsigned)s->age_min,
              s->ritual_state ? s->ritual_state : "idle",
              (unsigned)s->spinner_best_rpm, s->spinner_open ? "(open)" : "(closed)",
+             s->intentions_state ? s->intentions_state : "idle", s->intentions_ticks,
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,

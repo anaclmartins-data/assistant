@@ -14,6 +14,7 @@
 
 #include "alma_battery.h"
 #include "alma_diag.h"
+#include "alma_intentions.h"
 #include "alma_pet.h"
 #include "alma_ritual.h"
 #include "alma_settings.h"
@@ -93,9 +94,11 @@ static void on_feed(lv_event_t *e) { (void)e; alma_pet_feed(); }
 static void on_sleep(lv_event_t *e)
 {
     (void)e;
-    // Sleep from the game: put the toy away first, then the goodnight
-    // ritual runs as usual (the panel is gone by the time she sleeps).
+    // Sleep from the game or the morning prompt: put the toy / panel
+    // away first, then the goodnight ritual runs as usual (the panel is
+    // gone by the time she sleeps).
     alma_spinner_close_ui();
+    alma_intentions_close_ui();
     alma_pet_view_t v;
     alma_pet_get(&v);
     // Sleep/wake goes through the ritual: a goodnight wind-down on the
@@ -194,6 +197,10 @@ void alma_ui_tap(void)
     // While the spinner is open, taps on the face belong to the game
     // (the panel handles them); they must not pet, feed or sleep her.
     if (alma_spinner_is_open()) return;
+    // While the morning intentions prompt is open, taps on the face
+    // belong to the prompt (its own buttons); they must not pet, feed
+    // or sleep her.
+    if (alma_intentions_is_open()) return;
     // A tap during the goodnight wind-down cancels it: Ana changed her
     // mind, so Alma stays up. The tap then still counts as a pet below.
     if (alma_ritual_winding_down()) alma_ritual_skip();

@@ -212,6 +212,7 @@ int16_t alma_ritual_lullaby_sample(int note, int sample_idx, int volume_pct)
  * itself happens synchronously in alma_ritual_wake — a pickup lights her
  * up at once; only the greeting sound/line runs on the task.
  * ------------------------------------------------------------------------- */
+#include "alma_intentions.h"
 #include "alma_settings.h"
 #include "alma_sleep.h"
 #include "alma_ui.h"
@@ -314,6 +315,14 @@ static void ritual_task(void *arg)
             alma_ritual_ctx_t c2;
             build_ctx(&c2);
             alma_ritual_step(&s_state, ALMA_RITUAL_EV_WAKE_DONE, &c2);
+            // Let her read the greeting first, then — if it is morning
+            // (gentle-wake window), intentions are on, and she has not
+            // been prompted yet today — open the morning intentions
+            // prompt. alma_intentions_open_ui() re-checks all of that,
+            // so a 3 am wake or a wake after she already planned stays
+            // quiet.
+            vTaskDelay(pdMS_TO_TICKS(4000));
+            alma_intentions_on_wake(gentle);
         }
     }
 }
@@ -377,6 +386,11 @@ void alma_ritual_wake(const char *reason)
     if (a & ALMA_RITUAL_ACT_SHOW_WAKE) {
         ritual_cmd_t cmd = CMD_WAKE_GREETING;
         if (s_cmdq) xQueueSend(s_cmdq, &cmd, 0);   // task: chirp + line + bounce
+    } else {
+        // Plain wake (rituals off): no greeting task runs, so the
+        // morning prompt is offered here instead. Same gates apply
+        // inside alma_intentions_on_wake().
+        alma_intentions_on_wake(alma_ritual_gentle_wake(ctx.hour, ctx.wake_start, ctx.wake_end));
     }
 }
 

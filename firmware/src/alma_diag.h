@@ -16,7 +16,8 @@
 // alma_pet=feed|pet|sleep|wake|outfit:0-6, alma_weather?|=refresh,
 // alma_update?|=check|=install, alma_battery?, alma_sleep?|=sleep|=wake,
 // alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip,
-// alma_spinner?|=open|=close|=spin:RPM|=reset-best.
+// alma_spinner?|=open|=close|=spin:RPM|=reset-best,
+// alma_intentions?|=open|=close|=breathe|=done|=tick:1..3.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,6 +54,12 @@ typedef enum {
     ALMA_DIAG_SPINNER_CLOSE,   // "alma_spinner=close"
     ALMA_DIAG_SPINNER_SPIN,    // "alma_spinner=spin:RPM"
     ALMA_DIAG_SPINNER_RESET,   // "alma_spinner=reset-best"
+    ALMA_DIAG_INTENT_STATUS,   // "alma_intentions?"
+    ALMA_DIAG_INTENT_OPEN,     // "alma_intentions=open"
+    ALMA_DIAG_INTENT_CLOSE,    // "alma_intentions=close"
+    ALMA_DIAG_INTENT_BREATHE,  // "alma_intentions=breathe"
+    ALMA_DIAG_INTENT_DONE,     // "alma_intentions=done"
+    ALMA_DIAG_INTENT_TICK,     // "alma_intentions=tick:1..3"
 } alma_diag_action_t;
 
 // The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
@@ -95,6 +102,8 @@ typedef struct {
     const char *ritual_state;  // "idle" / "winding down" / "sleeping" / "waking", or NULL = idle
     uint32_t spinner_best_rpm; // best fidget spin peak, RPM (0 = none yet)
     bool spinner_open;         // the spinner game is on screen now
+    const char *intentions_state; // "idle" / "prompting" / "listening" / "breathing" / "done", or NULL = idle
+    int intentions_ticks;      // intentions Muse has ticked (0..3)
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

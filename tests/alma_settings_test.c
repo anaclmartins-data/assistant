@@ -36,6 +36,9 @@ int main(void)
     CHECK(d.wake_start == 6 && d.wake_end == 10, "default gentle wake 06-10");
     CHECK(d.spinner_on, "default spinner on");
     CHECK(d.spinner_sound, "default spinner sound on");
+    CHECK(d.intentions_on, "default morning intentions on");
+    CHECK(d.breathing_on, "default breathing on");
+    CHECK(d.journal_on, "default journal prompt on");
     CHECK(alma_settings_validate(&d, err, sizeof(err)), "defaults validate");
 
     // --- v1 migration: v1 fields kept, ritual fields take defaults.
@@ -58,6 +61,8 @@ int main(void)
           "v1 migration gives ritual fields their defaults");
     CHECK(mig.spinner_on && mig.spinner_sound,
           "v1 migration gives spinner fields their defaults");
+    CHECK(mig.intentions_on && mig.breathing_on && mig.journal_on,
+          "v1 migration gives intentions fields their defaults");
     CHECK(alma_settings_validate(&mig, err, sizeof(err)), "migrated settings validate");
     CHECK(!alma_settings_migrate_v1(NULL, &mig), "v1 migration rejects NULL");
 
@@ -77,8 +82,29 @@ int main(void)
     CHECK(strcmp(mig2.pin, "9876") == 0, "v2 migration keeps the PIN");
     CHECK(mig2.spinner_on && mig2.spinner_sound,
           "v2 migration gives spinner fields their defaults");
+    CHECK(mig2.intentions_on && mig2.breathing_on && mig2.journal_on,
+          "v2 migration gives intentions fields their defaults");
     CHECK(alma_settings_validate(&mig2, err, sizeof(err)), "v2-migrated settings validate");
     CHECK(!alma_settings_migrate_v2(NULL, &mig2), "v2 migration rejects NULL");
+
+    // --- v3 migration: v3 fields kept, intentions fields take defaults.
+    alma_settings_v3_t old3;
+    memset(&old3, 0, sizeof(old3));
+    old3.brightness = 70; old3.volume = 30; old3.sleep_timeout_s = 120;
+    old3.quiet_start = 22; old3.quiet_end = 7; old3.lat = 51.5f; old3.lon = -0.12f;
+    old3.outfit_override = 0; old3.tap_gestures = true; old3.imu_wake_mg = 350;
+    snprintf(old3.pin, sizeof(old3.pin), "0000");
+    old3.rituals_on = true; old3.lullaby_on = true; old3.wake_start = 6; old3.wake_end = 10;
+    old3.spinner_on = false; old3.spinner_sound = false;
+    alma_settings_t mig3;
+    CHECK(alma_settings_migrate_v3(&old3, &mig3), "v3 migration succeeds");
+    CHECK(mig3.brightness == 70 && mig3.volume == 30, "v3 migration keeps brightness/volume");
+    CHECK(!mig3.spinner_on && !mig3.spinner_sound, "v3 migration keeps spinner fields");
+    CHECK(strcmp(mig3.pin, "0000") == 0, "v3 migration keeps the PIN");
+    CHECK(mig3.intentions_on && mig3.breathing_on && mig3.journal_on,
+          "v3 migration gives intentions fields their defaults");
+    CHECK(alma_settings_validate(&mig3, err, sizeof(err)), "v3-migrated settings validate");
+    CHECK(!alma_settings_migrate_v3(NULL, &mig3), "v3 migration rejects NULL");
 
     // --- quiet hours: overnight window wraps midnight; day window does not.
     CHECK(alma_settings_quiet_hours(&d, 22), "22:00 is quiet");
@@ -174,6 +200,17 @@ int main(void)
           && q.spinner_on && q.spinner_sound,
           "query sets spinner/spinner_sound on");
     q = d;
+    CHECK(alma_settings_parse_query("intentions=off&breathing=off&journal=off", &q, err, sizeof(err))
+          && !q.intentions_on && !q.breathing_on && !q.journal_on,
+          "query sets intentions/breathing/journal off");
+    q = d;
+    CHECK(alma_settings_parse_query("intentions=on&breathing=on&journal=on", &q, err, sizeof(err))
+          && q.intentions_on && q.breathing_on && q.journal_on,
+          "query sets intentions/breathing/journal on");
+    q = d;
+    CHECK(!alma_settings_parse_query("intentions=maybe", &q, err, sizeof(err)) && q.intentions_on,
+          "bad intentions value rejected, settings unchanged");
+    q = d;
     CHECK(!alma_settings_parse_query("spinner=maybe", &q, err, sizeof(err)) && q.spinner_on,
           "bad spinner value rejected, settings unchanged");
     q = d;
@@ -209,7 +246,7 @@ int main(void)
           "URL-decoded values parse (%%2E)");
 
     // --- JSON never includes the PIN value.
-    char json[384];
+    char json[512];
     alma_settings_t p = d;
     snprintf(p.pin, sizeof(p.pin), "1234");
     alma_settings_to_json(&p, json, sizeof(json));
@@ -223,6 +260,9 @@ int main(void)
     CHECK(strstr(json, "\"wake_end\":10") != NULL, "JSON has wake_end 10");
     CHECK(strstr(json, "\"spinner\":true") != NULL, "JSON has spinner true");
     CHECK(strstr(json, "\"spinner_sound\":true") != NULL, "JSON has spinner_sound true");
+    CHECK(strstr(json, "\"intentions\":true") != NULL, "JSON has intentions true");
+    CHECK(strstr(json, "\"breathing\":true") != NULL, "JSON has breathing true");
+    CHECK(strstr(json, "\"journal\":true") != NULL, "JSON has journal true");
     alma_settings_to_json(&d, json, sizeof(json));
     CHECK(strstr(json, "\"pin_set\":false") != NULL, "JSON says pin_set false without a PIN");
 

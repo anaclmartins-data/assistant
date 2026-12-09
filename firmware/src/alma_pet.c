@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include "alma_settings.h"
+#include "alma_intentions.h"
 #include "alma_ritual.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -179,6 +180,11 @@ static void poll_cb(void *arg) {
         // Talking during the goodnight wind-down cancels it: Ana is
         // talking to her, not putting her to sleep.
         if (alma_ritual_winding_down()) alma_ritual_skip();
+        // Talking while the morning intentions prompt is open: she is
+        // telling Alma her intentions, so the prompt switches to
+        // listening and stays open. The words themselves travel in the
+        // normal Muse conversation; this only changes the screen.
+        alma_intentions_note_voice();
         s_talk_s += 5;
         taskENTER_CRITICAL(&s_lock);
         bool wake = s_b.sleeping;

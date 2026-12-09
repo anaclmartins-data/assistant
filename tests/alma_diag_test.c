@@ -69,6 +69,20 @@ int main(void)
     CHECK(alma_diag_parse("alma_spinner=spin:300 ", &o) == ALMA_DIAG_NONE, "spinner spin trailing space refused");
     CHECK(alma_diag_parse("alma_spinner=delete", &o) == ALMA_DIAG_NONE, "spinner unknown verb refused");
     CHECK(alma_diag_parse("alma_spinner=reset", &o) == ALMA_DIAG_NONE, "spinner reset refused (reset-best is the word)");
+    // Morning intentions: the six allow-listed lines, ticks 1..3 only.
+    CHECK(alma_diag_parse("alma_intentions?", &o) == ALMA_DIAG_INTENT_STATUS, "intentions status");
+    CHECK(alma_diag_parse("alma_intentions=open", &o) == ALMA_DIAG_INTENT_OPEN, "intentions open");
+    CHECK(alma_diag_parse("alma_intentions=close", &o) == ALMA_DIAG_INTENT_CLOSE, "intentions close");
+    CHECK(alma_diag_parse("alma_intentions=breathe", &o) == ALMA_DIAG_INTENT_BREATHE, "intentions breathe");
+    CHECK(alma_diag_parse("alma_intentions=done", &o) == ALMA_DIAG_INTENT_DONE, "intentions done");
+    CHECK(alma_diag_parse("alma_intentions=tick:1", &o) == ALMA_DIAG_INTENT_TICK && o == 1, "intentions tick 1");
+    CHECK(alma_diag_parse("alma_intentions=tick:3", &o) == ALMA_DIAG_INTENT_TICK && o == 3, "intentions tick 3");
+    CHECK(alma_diag_parse("alma_intentions=tick:0", &o) == ALMA_DIAG_NONE, "intentions tick 0 refused");
+    CHECK(alma_diag_parse("alma_intentions=tick:4", &o) == ALMA_DIAG_NONE, "intentions tick 4 refused");
+    CHECK(alma_diag_parse("alma_intentions=tick:12", &o) == ALMA_DIAG_NONE, "intentions tick 12 refused");
+    CHECK(alma_diag_parse("alma_intentions=tick:x", &o) == ALMA_DIAG_NONE, "intentions tick x refused");
+    CHECK(alma_diag_parse("alma_intentions=tick:", &o) == ALMA_DIAG_NONE, "intentions tick empty refused");
+    CHECK(alma_diag_parse("alma_intentions=delete", &o) == ALMA_DIAG_NONE, "intentions unknown verb refused");
     CHECK(alma_diag_parse("alma_battery=100", &o) == ALMA_DIAG_NONE, "battery write refused");
     CHECK(alma_diag_parse("rm -rf /", &o) == ALMA_DIAG_NONE, "shell refused");
     CHECK(alma_diag_parse("", &o) == ALMA_DIAG_NONE, "empty refused");
@@ -105,6 +119,10 @@ int main(void)
     CHECK(strstr(buf, "portal http://192.168.1.23/") != NULL, "status has portal URL");
     CHECK(strstr(buf, "ritual idle") != NULL, "status has ritual line (NULL -> idle)");
     CHECK(strstr(buf, "spinner best 0 rpm (closed)") != NULL, "status has spinner line (0, closed)");
+    CHECK(strstr(buf, "intentions idle 0/3 ticks") != NULL, "status has intentions line (NULL -> idle, 0 ticks)");
+    s.intentions_state = "prompting"; s.intentions_ticks = 2;
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "intentions prompting 2/3 ticks") != NULL, "status has intentions prompting line");
     s.spinner_best_rpm = 512; s.spinner_open = true;
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "spinner best 512 rpm (open)") != NULL, "status has spinner open line");

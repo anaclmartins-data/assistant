@@ -22,6 +22,7 @@
 extern "C" {
 #include "alma_battery.h"
 #include "alma_diag.h"
+#include "alma_intentions.h"
 #include "alma_pet.h"
 #include "alma_portal.h"
 #include "alma_ritual.h"
@@ -85,6 +86,8 @@ void fill_status(cJSON *payload)
     cJSON_AddStringToObject(payload, "ritual_state", alma_ritual_state_name(alma_ritual_state()));
     cJSON_AddNumberToObject(payload, "spinner_best_rpm", (double)alma_spinner_best_rpm());
     cJSON_AddBoolToObject(payload, "spinner_open", alma_spinner_is_open());
+    cJSON_AddStringToObject(payload, "intentions_state", alma_intentions_state_name(alma_intentions_state()));
+    cJSON_AddNumberToObject(payload, "intentions_ticks", (double)alma_intentions_ticks());
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -116,6 +119,8 @@ void fill_status(cJSON *payload)
     s.ritual_state = alma_ritual_state_name(alma_ritual_state());
     s.spinner_best_rpm = alma_spinner_best_rpm();
     s.spinner_open = alma_spinner_is_open();
+    s.intentions_state = alma_intentions_state_name(alma_intentions_state());
+    s.intentions_ticks = alma_intentions_ticks();
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -169,6 +174,12 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_SPINNER_CLOSE: return "alma_spinner=close";
     case ALMA_DIAG_SPINNER_SPIN: return "alma_spinner=spin:RPM";
     case ALMA_DIAG_SPINNER_RESET: return "alma_spinner=reset-best";
+    case ALMA_DIAG_INTENT_STATUS: return "alma_intentions?";
+    case ALMA_DIAG_INTENT_OPEN: return "alma_intentions=open";
+    case ALMA_DIAG_INTENT_CLOSE: return "alma_intentions=close";
+    case ALMA_DIAG_INTENT_BREATHE: return "alma_intentions=breathe";
+    case ALMA_DIAG_INTENT_DONE: return "alma_intentions=done";
+    case ALMA_DIAG_INTENT_TICK: return "alma_intentions=tick:N";
     default: return "none";
     }
 }
@@ -266,6 +277,11 @@ static bool alma_invoke(const char *command, cJSON *params,
         case ALMA_DIAG_SPINNER_CLOSE: case ALMA_DIAG_SPINNER_SPIN:
         case ALMA_DIAG_SPINNER_RESET:
             handled = alma_spinner_console(line);
+            break;
+        case ALMA_DIAG_INTENT_STATUS: case ALMA_DIAG_INTENT_OPEN:
+        case ALMA_DIAG_INTENT_CLOSE: case ALMA_DIAG_INTENT_BREATHE:
+        case ALMA_DIAG_INTENT_DONE: case ALMA_DIAG_INTENT_TICK:
+            handled = alma_intentions_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:
             // No console handler: the fresh status below already carries

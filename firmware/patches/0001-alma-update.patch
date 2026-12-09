@@ -173,7 +173,7 @@ diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
 index 8ea7608..8925a08 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,19 @@ set(GADGET_SRCS
+@@ -38,6 +38,20 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -190,6 +190,7 @@ index 8ea7608..8925a08 100644
 +    "alma_portal.c"
 +    "alma_ritual.c"
 +    "alma_spinner.c"
++    "alma_intentions.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
@@ -217,7 +218,7 @@ diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
 index 1b75bc0..0178c83 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
-@@ -48,6 +48,15 @@
+@@ -48,6 +48,16 @@
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
@@ -230,10 +231,11 @@ index 1b75bc0..0178c83 100644
 +extern void alma_portal_init(void);
 +extern void alma_ritual_init(void);
 +extern void alma_spinner_init(void);
++extern void alma_intentions_init(void);
  #endif
  #include "session_image.h"
  #include "mg_face.h"
-@@ -956,6 +963,15 @@ static bool console_line(const char *line) {
+@@ -956,6 +963,16 @@ static bool console_line(const char *line) {
  #endif
  
  void muse_glue_start(void) {
@@ -245,6 +247,7 @@ index 1b75bc0..0178c83 100644
 +    alma_portal_init();   // Alma: settings web portal on Wi-Fi (alma_portal.c)
 +    alma_ritual_init();   // Alma: sleepy/wake rituals (alma_ritual.c) — after pet/sleep/settings
 +    alma_spinner_init();  // Alma: fidget spinner game (alma_spinner.c) — after settings/pet
++    alma_intentions_init(); // Alma: morning intentions mind coach (alma_intentions.c) — after rituals/spinner
 +    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's

@@ -46,6 +46,8 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_pomodoro?")) return ALMA_DIAG_POMODORO_STATUS;
     if (exact(line, "alma_pomodoro=open")) return ALMA_DIAG_POMODORO_OPEN;
     if (exact(line, "alma_pomodoro=close")) return ALMA_DIAG_POMODORO_CLOSE;
+    if (exact(line, "alma_location?")) return ALMA_DIAG_LOCATION_STATUS;
+    if (exact(line, "alma_location=refresh")) return ALMA_DIAG_LOCATION_REFRESH;
     // "alma_intentions=tick:N" — exactly one digit, 1..3, nothing after it.
     const char ti[] = "alma_intentions=tick:";
     size_t tn = sizeof(ti) - 1;
@@ -134,6 +136,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "pomodoro %s\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
+             "location %s\n"
              "battery %s\n"
              "portal %s\n"
              "update state %d %s",
@@ -155,6 +158,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,
+             (s->location && s->location[0]) ? s->location : "unknown",
              battery_line,
              (s->portal_url && s->portal_url[0]) ? s->portal_url : "not connected",
              s->update_state,

@@ -245,8 +245,59 @@ int main(void)
     CHECK(alma_settings_parse_query("lat=51%2E5", &q, err, sizeof(err)) && q.lat > 51.4f && q.lat < 51.6f,
           "URL-decoded values parse (%%2E)");
 
+    // --- location (v6): defaults, migration, validation, query.
+    CHECK(d.loc_mode == ALMA_LOC_MODE_AUTO, "default location mode auto");
+    CHECK(d.loc_at == 0 && d.loc_city[0] == '\0', "default nothing detected yet");
+    alma_settings_v5_t old5;
+    memset(&old5, 0, sizeof(old5));
+    old5.brightness = 80; old5.volume = 40; old5.sleep_timeout_s = 60;
+    old5.quiet_start = 22; old5.quiet_end = 7;
+    old5.lat = 51.5f; old5.lon = -0.12f;   // London defaults, never hand-set
+    old5.outfit_override = -1; old5.tap_gestures = true; old5.imu_wake_mg = 350;
+    old5.rituals_on = true; old5.lullaby_on = true;
+    old5.wake_start = 6; old5.wake_end = 10;
+    old5.spinner_on = true; old5.spinner_sound = true;
+    old5.intentions_on = true; old5.breathing_on = true; old5.journal_on = true;
+    old5.pomodoro_focus_min = 50; old5.pomodoro_break_min = 10;
+    old5.pomodoro_long_break_min = 20;
+    alma_settings_t m5;
+    CHECK(alma_settings_migrate_v5(&old5, &m5), "v5 migration succeeds");
+    CHECK(m5.brightness == 80 && m5.volume == 40, "v5 migration keeps brightness/volume");
+    CHECK(m5.pomodoro_focus_min == 50 && m5.pomodoro_break_min == 10
+          && m5.pomodoro_long_break_min == 20, "v5 migration keeps Pomodoro lengths");
+    CHECK(m5.loc_mode == ALMA_LOC_MODE_AUTO, "v5 London defaults migrate to auto");
+    CHECK(m5.loc_at == 0 && m5.loc_city[0] == '\0', "v5 migration detects nothing yet");
+    old5.lat = 37.1028f; old5.lon = -8.673f;   // Lagos, set by hand in the portal
+    CHECK(alma_settings_migrate_v5(&old5, &m5), "v5 hand-set migration succeeds");
+    CHECK(m5.loc_mode == ALMA_LOC_MODE_MANUAL, "v5 hand-set lat/lon migrates to manual");
+    CHECK(m5.lat > 37.1f && m5.lat < 37.11f, "v5 migration keeps hand-set latitude");
+    CHECK(!alma_settings_migrate_v5(NULL, &m5), "v5 migration rejects NULL");
+    bad = d; bad.loc_mode = 2;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)) && strstr(err, "loc_mode"),
+          "loc_mode 2 rejected");
+    bad = d; bad.loc_lat = 91;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "loc_lat 91 rejected");
+    bad = d; bad.loc_at = -1;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "negative loc_at rejected");
+    q = d;
+    CHECK(alma_settings_parse_query("loc_mode=manual&lat=37.1028&lon=-8.673", &q, err, sizeof(err))
+          && q.loc_mode == ALMA_LOC_MODE_MANUAL && q.lat > 37.1f,
+          "query loc_mode=manual with coords parses");
+    q = d;
+    CHECK(alma_settings_parse_query("loc_mode=auto", &q, err, sizeof(err))
+          && q.loc_mode == ALMA_LOC_MODE_AUTO, "query loc_mode=auto parses");
+    q = d;
+    CHECK(!alma_settings_parse_query("loc_mode=banana", &q, err, sizeof(err)),
+          "query loc_mode=banana rejected");
+    alma_settings_t corrupt = d;
+    corrupt.loc_lat = 999.0f; corrupt.loc_lon = -8.673f; corrupt.loc_at = 1797000000;
+    snprintf(corrupt.loc_city, sizeof(corrupt.loc_city), "Nowhere");
+    alma_settings_sanitise(&corrupt);
+    CHECK(corrupt.loc_at == 0 && corrupt.loc_city[0] == '\0',
+          "sanitise clears corrupt detected location");
+
     // --- JSON never includes the PIN value.
-    char json[512];
+    char json[896];
     alma_settings_t p = d;
     snprintf(p.pin, sizeof(p.pin), "1234");
     alma_settings_to_json(&p, json, sizeof(json));
@@ -263,6 +314,17 @@ int main(void)
     CHECK(strstr(json, "\"intentions\":true") != NULL, "JSON has intentions true");
     CHECK(strstr(json, "\"breathing\":true") != NULL, "JSON has breathing true");
     CHECK(strstr(json, "\"journal\":true") != NULL, "JSON has journal true");
+    CHECK(strstr(json, "\"loc_mode\":\"auto\"") != NULL, "JSON has loc_mode auto");
+    p.loc_lat = 37.1028f; p.loc_lon = -8.673f; p.loc_at = 1797000000;
+    snprintf(p.loc_city, sizeof(p.loc_city), "Lagos");
+    snprintf(p.loc_country, sizeof(p.loc_country), "Portugal");
+    alma_settings_to_json(&p, json, sizeof(json));
+    CHECK(strstr(json, "\"loc_city\":\"Lagos\"") != NULL, "JSON has detected city");
+    CHECK(strstr(json, "\"loc_country\":\"Portugal\"") != NULL, "JSON has detected country");
+    CHECK(strstr(json, "\"loc_at\":1797000000") != NULL, "JSON has loc_at");
+    snprintf(p.loc_city, sizeof(p.loc_city), "A \"quoted\" town");
+    alma_settings_to_json(&p, json, sizeof(json));
+    CHECK(strstr(json, "\\\"quoted\\\"") != NULL, "JSON escapes quotes in city");
     alma_settings_to_json(&d, json, sizeof(json));
     CHECK(strstr(json, "\"pin_set\":false") != NULL, "JSON says pin_set false without a PIN");
 

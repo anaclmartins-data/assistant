@@ -18,7 +18,7 @@
 // alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip,
 // alma_spinner?|=open|=close|=spin:RPM|=reset-best,
 // alma_intentions?|=open|=close|=breathe|=done|=tick:1..3,
-// alma_pomodoro?|=open|=close.
+// alma_pomodoro?|=open|=close, alma_location?|=refresh.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -64,6 +64,8 @@ typedef enum {
     ALMA_DIAG_POMODORO_STATUS, // "alma_pomodoro?"
     ALMA_DIAG_POMODORO_OPEN,   // "alma_pomodoro=open"
     ALMA_DIAG_POMODORO_CLOSE,  // "alma_pomodoro=close"
+    ALMA_DIAG_LOCATION_STATUS, // "alma_location?"
+    ALMA_DIAG_LOCATION_REFRESH,// "alma_location=refresh"
 } alma_diag_action_t;
 
 // The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
@@ -112,6 +114,7 @@ typedef struct {
     bool pomodoro_paused;      // the Pomodoro phase is paused
     int pomodoro_remaining_s;  // seconds left in the Pomodoro phase (0 = idle)
     int pomodoro_focus_done;   // focus sessions done in this set (0..4)
+    const char *location;      // e.g. "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)", or NULL
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

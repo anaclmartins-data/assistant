@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "alma_location.h"
 #include "alma_outfit.h"
 #include "alma_settings.h"
 
@@ -20,11 +21,11 @@
 #include "freertos/task.h"
 #endif
 
-// Location comes from settings (defaults London 51.5, -0.12); the timezone
-// stays Europe/London — a lat/lon outside the UK would fetch the right
-// temperatures but label the night window in London time, so the settings
-// page says London. A proper timezone setting is future work, not this one.
-#define WEATHER_URL_FMT "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%%2FLondon"
+// Location follows Alma (alma_location.c): manual portal override >
+// IP-detected > London default, and the Open-Meteo timezone follows
+// the coordinates (timezone=auto). The night outfit window is still
+// quiet hours, which follow the phone-set UTC offset — separate from
+// the weather timezone, unchanged here.
 #define BODY_MAX 2048
 
 #ifndef ALMA_WEATHER_HOST_TEST
@@ -163,8 +164,10 @@ static void fetch_task(void *arg)
         return;
     }
     alma_settings_t st = alma_settings_get();
+    float lat = 0, lon = 0;
+    alma_location_effective(&st, &lat, &lon);
     char url[192];
-    snprintf(url, sizeof(url), WEATHER_URL_FMT, (double)st.lat, (double)st.lon);
+    alma_location_weather_url(url, sizeof(url), lat, lon);
     esp_http_client_config_t cfg = {
         .url = url,
         .crt_bundle_attach = esp_crt_bundle_attach,
@@ -253,8 +256,12 @@ void alma_weather_init(void)
     esp_timer_handle_t first = NULL;
     const esp_timer_create_args_t fa = { .callback = timer_cb, .name = "alma_wx1" };
     if (esp_timer_create(&fa, &first) == ESP_OK) esp_timer_start_once(first, 60LL * 1000000);
+    alma_location_init();   // detect where she is; refreshes weather on success
     alma_settings_t st = alma_settings_get();
-    ESP_LOGI(TAG, "ready: Open-Meteo %.4f,%.4f, every 30 min", (double)st.lat, (double)st.lon);
+    float lat = 0, lon = 0;
+    alma_loc_source_t source = alma_location_effective(&st, &lat, &lon);
+    ESP_LOGI(TAG, "ready: Open-Meteo %.4f,%.4f (%s), every 30 min",
+             (double)lat, (double)lon, alma_location_source_name(source));
 }
 
 bool alma_weather_console(const char *line)

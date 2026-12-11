@@ -52,8 +52,19 @@
 //     (alma_pomodoro.c). Version 5 appended these three fields after
 //     the morning-intentions fields, so a v4 blob is a prefix of a v5
 //     blob; alma_settings_migrate_v4() upgrades it the same way.
+//   loc_mode / loc_lat / loc_lon / loc_at / loc_city / loc_country —
+//     weather location (alma_location.c). Version 6 appended these
+//     after the Pomodoro fields, so a v5 blob is a prefix of a v6
+//     blob; alma_settings_migrate_v5() upgrades it the same way.
+//     loc_mode Auto (default): Alma detects her approximate location
+//     from the Wi-Fi network's public IP and the weather follows her;
+//     the detected coordinates/city/country/time persist here across
+//     reboot. Manual: the lat/lon fields above are the override and
+//     win until the mode is set back to Auto. A v5 blob whose lat/lon
+//     differ from the London defaults migrates to Manual, so a
+//     location Ana set by hand is never silently overridden.
 //
-// The pure part (defaults, validation, query-string parsing, JSON, v1..v4
+// The pure part (defaults, validation, query-string parsing, JSON, v1..v5
 // migration) is host-tested; the NVS load/save/apply part is ESP-only.
 #pragma once
 #include <stdbool.h>
@@ -61,7 +72,7 @@
 #include <stdint.h>
 
 #define ALMA_SETTINGS_MAGIC 0xA17E7701u
-#define ALMA_SETTINGS_VERSION 5
+#define ALMA_SETTINGS_VERSION 6
 
 // The v1 layout (foundations): every field up to and including pin, in
 // the same order. A stored v1 blob is magic + version 1 + this struct.
@@ -164,6 +175,42 @@ typedef struct {
     int pomodoro_focus_min;       // 5..90, default 25 (focus session)
     int pomodoro_break_min;       // 1..30, default 5 (short break)
     int pomodoro_long_break_min;  // 5..60, default 15 (after 4 focus sessions)
+} alma_settings_v5_t;
+
+// Weather location mode (loc_mode below).
+#define ALMA_LOC_MODE_AUTO 0    // detect from the Wi-Fi network's public IP
+#define ALMA_LOC_MODE_MANUAL 1  // portal lat/lon override wins
+
+typedef struct {
+    int brightness;       // 10..100
+    int volume;           // 0..100
+    int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
+    int quiet_start;      // 0..23, default 22
+    int quiet_end;        // 0..23, default 7
+    float lat;            // -90..90, default 51.5 (London) — manual override
+    float lon;            // -180..180, default -0.12 — manual override
+    int outfit_override;  // -1 = automatic, 0..6 = forced outfit
+    bool tap_gestures;    // default true
+    int imu_wake_mg;      // 100..1000, default 350
+    char pin[5];          // "" or exactly 4 digits, never logged
+    bool rituals_on;      // default true: goodnight/wake rituals run
+    bool lullaby_on;      // default true: lullaby before sleep (quiet)
+    int wake_start;       // 0..23, default 6 (gentle-wake window start)
+    int wake_end;         // 0..23, default 10 (gentle-wake window end)
+    bool spinner_on;      // default true: fidget spinner game available
+    bool spinner_sound;   // default true: tick sound while spinning
+    bool intentions_on;   // default true: morning intentions prompt after wake
+    bool breathing_on;    // default true: 2-minute breathing available
+    bool journal_on;      // default true: journal prompt shown with intentions
+    int pomodoro_focus_min;       // 5..90, default 25 (focus session)
+    int pomodoro_break_min;       // 1..30, default 5 (short break)
+    int pomodoro_long_break_min;  // 5..60, default 15 (after 4 focus sessions)
+    int loc_mode;         // ALMA_LOC_MODE_*, default Auto
+    float loc_lat;        // detected latitude (valid when loc_at/city set)
+    float loc_lon;        // detected longitude
+    int64_t loc_at;       // epoch seconds of the detection, 0 = never/clock unset
+    char loc_city[32];    // detected city, "" = none yet
+    char loc_country[32]; // detected country, "" = none yet
 } alma_settings_t;
 
 // Upgrade a stored v1 blob to v2: v1 fields are kept as-is, the four
@@ -179,6 +226,11 @@ bool alma_settings_migrate_v3(const alma_settings_v3_t *old, alma_settings_t *ou
 // Upgrade a stored v4 blob to v5: v4 fields are kept as-is, the three
 // Pomodoro lengths take their defaults. Returns false when old is NULL.
 bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *out);
+// Upgrade a stored v5 blob to v6: v5 fields are kept as-is, the
+// location fields take their defaults (Auto, nothing detected) —
+// except that a hand-set lat/lon (differing from the London defaults)
+// migrates to Manual, preserving Ana's choice. False when old is NULL.
+bool alma_settings_migrate_v5(const alma_settings_v5_t *old, alma_settings_t *out);
 
 void alma_settings_defaults(alma_settings_t *s);
 // Strict check for portal/console input: false + a reason in err when any

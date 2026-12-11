@@ -23,6 +23,7 @@ extern "C" {
 #include "alma_battery.h"
 #include "alma_diag.h"
 #include "alma_intentions.h"
+#include "alma_location.h"
 #include "alma_pet.h"
 #include "alma_pomodoro.h"
 #include "alma_portal.h"
@@ -93,6 +94,20 @@ void fill_status(cJSON *payload)
     cJSON_AddBoolToObject(payload, "pomodoro_paused", alma_pomodoro_paused());
     cJSON_AddNumberToObject(payload, "pomodoro_remaining_s", (double)alma_pomodoro_remaining_s());
     cJSON_AddNumberToObject(payload, "pomodoro_focus_done", (double)alma_pomodoro_focus_done());
+    char location[160];
+    alma_location_status(location, sizeof(location));
+    cJSON_AddStringToObject(payload, "location", location);
+    {
+        alma_settings_t st = alma_settings_get();
+        float loc_lat = 0, loc_lon = 0;
+        alma_loc_source_t loc_source = alma_location_effective(&st, &loc_lat, &loc_lon);
+        cJSON_AddStringToObject(payload, "loc_source", alma_location_source_name(loc_source));
+        cJSON_AddNumberToObject(payload, "loc_lat", (double)loc_lat);
+        cJSON_AddNumberToObject(payload, "loc_lon", (double)loc_lon);
+        cJSON_AddStringToObject(payload, "loc_city", st.loc_city);
+        cJSON_AddStringToObject(payload, "loc_country", st.loc_country);
+        cJSON_AddNumberToObject(payload, "loc_at", (double)st.loc_at);
+    }
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -130,6 +145,7 @@ void fill_status(cJSON *payload)
     s.pomodoro_paused = alma_pomodoro_paused();
     s.pomodoro_remaining_s = alma_pomodoro_remaining_s();
     s.pomodoro_focus_done = alma_pomodoro_focus_done();
+    s.location = location;
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -192,6 +208,8 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_POMODORO_STATUS: return "alma_pomodoro?";
     case ALMA_DIAG_POMODORO_OPEN: return "alma_pomodoro=open";
     case ALMA_DIAG_POMODORO_CLOSE: return "alma_pomodoro=close";
+    case ALMA_DIAG_LOCATION_STATUS: return "alma_location?";
+    case ALMA_DIAG_LOCATION_REFRESH: return "alma_location=refresh";
     default: return "none";
     }
 }
@@ -204,6 +222,7 @@ static void alma_register_commands(cJSON *commands)
                 "Alma remote diagnostics: firmware version, uptime, Wi-Fi SSID and "
                 "signal, heap, her four needs, mood, sleeping, growth stage and age, "
                 "current outfit, the weather module's last fetch result and its age, "
+                "her detected/manual/default location, "
                 "battery percentage/millivolts/charging/level, the settings portal "
                 "URL, and the wireless-update state. No parameters. Use this first when "
                 "something about Alma looks wrong on the device.",
@@ -298,6 +317,9 @@ static bool alma_invoke(const char *command, cJSON *params,
         case ALMA_DIAG_POMODORO_STATUS: case ALMA_DIAG_POMODORO_OPEN:
         case ALMA_DIAG_POMODORO_CLOSE:
             handled = alma_pomodoro_console(line);
+            break;
+        case ALMA_DIAG_LOCATION_STATUS: case ALMA_DIAG_LOCATION_REFRESH:
+            handled = alma_location_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:
             // No console handler: the fresh status below already carries

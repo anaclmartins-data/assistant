@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "alma_intentions.h"
+#include "alma_location.h"
 #include "alma_pet.h"
 #include "alma_ritual.h"
 #include "alma_settings.h"
@@ -67,8 +68,12 @@ static const char PAGE[] =
     "<label>Screen sleep after idle, seconds (0 = never)<input name=sleep_timeout_s type=number min=0 max=3600 value=%d></label>"
     "<label>Quiet hours start (0-23)<input name=quiet_start type=number min=0 max=23 value=%d></label>"
     "<label>Quiet hours end (0-23)<input name=quiet_end type=number min=0 max=23 value=%d></label>"
-    "<label>Weather latitude<input name=lat type=text value=%.4f></label>"
-    "<label>Weather longitude<input name=lon type=text value=%.4f></label>"
+    "<label>Weather location<select name=loc_mode>"
+    "<option value=auto%s>Automatic (follow Alma)</option>"
+    "<option value=manual%s>Manual (latitude/longitude below)</option></select></label>"
+    "<p class=small>Detected location: %s</p>"
+    "<label>Manual latitude (-90 to 90)<input name=lat type=text value=%.4f></label>"
+    "<label>Manual longitude (-180 to 180)<input name=lon type=text value=%.4f></label>"
     "<label>Outfit<select name=outfit>"
     "<option value=-1%s>Automatic (weather)</option>"
     "<option value=0%s>None</option><option value=1%s>Rain</option><option value=2%s>Sun</option>"
@@ -117,7 +122,7 @@ static esp_err_t get_root(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "text/plain", "Forbidden: a PIN is set on this portal.");
     alma_settings_t s = alma_settings_get();
-    char *page = malloc(8192);
+    char *page = malloc(10240);
     if (!page) return send_text(req, 400, "text/plain", "Out of memory.");
     char pin_q[16] = "";
     char auth[8] = "";
@@ -138,15 +143,20 @@ static esp_err_t get_root(httpd_req_t *req)
         else if (httpd_query_key_value(query, "intentions", saved, sizeof(saved)) == ESP_OK)
             snprintf(msg, sizeof(msg), "<p class=ok>Done.</p>");
     }
+    char detected[160];
+    alma_location_status(detected, sizeof(detected));
     const char *sel = " selected";
     const char *no = "";
     char url[64];
     alma_portal_url(url, sizeof(url));
     const esp_app_desc_t *desc = esp_app_get_description();
-    int n = snprintf(page, 8192, PAGE,
+    int n = snprintf(page, 10240, PAGE,
                      desc ? desc->version : "?", url, pin_q, msg, "",
                      s.brightness, s.volume, s.sleep_timeout_s,
-                     s.quiet_start, s.quiet_end, (double)s.lat, (double)s.lon,
+                     s.quiet_start, s.quiet_end,
+                     s.loc_mode == ALMA_LOC_MODE_MANUAL ? no : sel,
+                     s.loc_mode == ALMA_LOC_MODE_MANUAL ? sel : no,
+                     detected, (double)s.lat, (double)s.lon,
                      s.outfit_override == -1 ? sel : no, s.outfit_override == 0 ? sel : no,
                      s.outfit_override == 1 ? sel : no, s.outfit_override == 2 ? sel : no,
                      s.outfit_override == 3 ? sel : no, s.outfit_override == 4 ? sel : no,
@@ -175,7 +185,7 @@ static esp_err_t get_api(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "application/json", "{\"error\":\"forbidden\"}");
     alma_settings_t s = alma_settings_get();
-    char json[640];
+    char json[896];
     alma_settings_to_json(&s, json, sizeof(json));
     return send_text(req, 200, "application/json", json);
 }
@@ -261,6 +271,11 @@ static esp_err_t post_settings(httpd_req_t *req)
     } else {
         alma_weather_refresh();
     }
+    // Location applies at once too: Auto looks up where she is now
+    // (and refreshes the weather on success); Manual fetches weather
+    // for the override coordinates straight away.
+    if (next.loc_mode == ALMA_LOC_MODE_AUTO) alma_location_refresh();
+    else alma_weather_refresh();
     // Redirect back to the form, keeping the PIN in the query so the
     // redirect itself passes the PIN check.
     httpd_resp_set_status(req, "303 See Other");

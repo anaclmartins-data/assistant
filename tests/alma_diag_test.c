@@ -90,6 +90,9 @@ int main(void)
     CHECK(alma_diag_parse("alma_pomodoro?", &o) == ALMA_DIAG_POMODORO_STATUS, "pomodoro status");
     CHECK(alma_diag_parse("alma_pomodoro=open", &o) == ALMA_DIAG_POMODORO_OPEN, "pomodoro open");
     CHECK(alma_diag_parse("alma_pomodoro=close", &o) == ALMA_DIAG_POMODORO_CLOSE, "pomodoro close");
+    CHECK(alma_diag_parse("alma_location?", &o) == ALMA_DIAG_LOCATION_STATUS, "location status");
+    CHECK(alma_diag_parse("alma_location=refresh", &o) == ALMA_DIAG_LOCATION_REFRESH, "location refresh");
+    CHECK(alma_diag_parse("alma_location=manual", &o) == ALMA_DIAG_NONE, "location mode write refused");
     CHECK(alma_diag_parse("alma_pomodoro=pause", &o) == ALMA_DIAG_NONE, "pomodoro pause refused (tap pauses)");
     CHECK(alma_diag_parse("alma_pomodoro=25", &o) == ALMA_DIAG_NONE, "pomodoro length write refused");
     CHECK(alma_diag_parse("alma_pomodoro=open ", &o) == ALMA_DIAG_NONE, "pomodoro trailing space refused");
@@ -131,6 +134,10 @@ int main(void)
     CHECK(strstr(buf, "spinner best 0 rpm (closed)") != NULL, "status has spinner line (0, closed)");
     CHECK(strstr(buf, "intentions idle 0/3 ticks") != NULL, "status has intentions line (NULL -> idle, 0 ticks)");
     CHECK(strstr(buf, "pomodoro idle") != NULL, "status has pomodoro line (NULL -> idle)");
+    CHECK(strstr(buf, "location unknown") != NULL, "status has location line (NULL -> unknown)");
+    s.location = "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)";
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "location Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)") != NULL, "status has detected location line");
     s.pomodoro_state = "focus"; s.pomodoro_remaining_s = 1471; s.pomodoro_focus_done = 2;
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "pomodoro focus 24:31 (2/4 done)") != NULL, "status has pomodoro focus line");

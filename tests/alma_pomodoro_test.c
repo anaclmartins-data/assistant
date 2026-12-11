@@ -242,7 +242,7 @@ int main(void)
           "v4 migration gives Pomodoro lengths their defaults");
     CHECK(alma_settings_validate(&mig, err, sizeof(err)), "v4-migrated settings validate");
     CHECK(!alma_settings_migrate_v4(NULL, &mig), "v4 migration rejects NULL");
-    CHECK(ALMA_SETTINGS_VERSION == 5, "settings version is 5");
+    CHECK(ALMA_SETTINGS_VERSION == 6, "settings version is 6");
 
     printf("CHECKS %d FAILURES %d\n", checks, failures);
     return failures ? 1 : 0;

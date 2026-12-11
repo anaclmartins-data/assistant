@@ -320,10 +320,10 @@ index d3050f3..ec98c49 100644
  
  
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..7a7e324 100644
+index 8ea7608..d4ee34b 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,22 @@ set(GADGET_SRCS
+@@ -38,6 +38,23 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -343,10 +343,11 @@ index 8ea7608..7a7e324 100644
 +    "alma_intentions.c"
 +    "alma_pomodoro.c"
 +    "alma_outfit.c"
++    "alma_location.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
-@@ -72,6 +88,7 @@ set(GADGET_REQUIRES
+@@ -72,6 +89,7 @@ set(GADGET_REQUIRES
      esp_event
      esp_netif
      esp_http_client
@@ -354,7 +355,7 @@ index 8ea7608..7a7e324 100644
      app_update
      bootloader_support   # otadata entries (commit_pending_image)
      esp_app_format
-@@ -221,6 +238,11 @@ idf_component_register(
+@@ -221,6 +239,11 @@ idf_component_register(
      REQUIRES ${GADGET_REQUIRES}
  )
  
@@ -407,10 +408,10 @@ index 1b75bc0..c483d66 100644
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..c34b40d 100644
+index 3687f5d..fd81cc7 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -18,6 +18,16 @@
+@@ -18,6 +18,17 @@
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
@@ -424,10 +425,11 @@ index 3687f5d..c34b40d 100644
 +extern bool alma_ritual_console(const char *line);
 +extern bool alma_spinner_console(const char *line);
 +extern bool alma_pomodoro_console(const char *line);
++extern bool alma_location_console(const char *line);
  
  #include <stdio.h>
  #include <string.h>
-@@ -120,6 +130,16 @@ done:
+@@ -120,6 +131,17 @@ done:
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
@@ -440,6 +442,7 @@ index 3687f5d..c34b40d 100644
 +    if (alma_ritual_console(line)) return true;    // Alma: >alma_ritual?|=goodnight|=wake|=skip
 +    if (alma_spinner_console(line)) return true;   // Alma: >alma_spinner?|=open|=close|=spin:RPM|=reset-best
 +    if (alma_pomodoro_console(line)) return true;  // Alma: >alma_pomodoro?|=open|=close
++    if (alma_location_console(line)) return true;  // Alma: >alma_location?|=refresh
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.

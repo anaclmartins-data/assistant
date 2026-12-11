@@ -32,6 +32,12 @@ void alma_settings_defaults(alma_settings_t *s)
     s->pomodoro_focus_min = 25;
     s->pomodoro_break_min = 5;
     s->pomodoro_long_break_min = 15;
+    s->loc_mode = ALMA_LOC_MODE_AUTO;
+    s->loc_lat = 0.0f;
+    s->loc_lon = 0.0f;
+    s->loc_at = 0;
+    s->loc_city[0] = '\0';
+    s->loc_country[0] = '\0';
 }
 
 bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *out)
@@ -129,6 +135,41 @@ bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *ou
     return true;
 }
 
+bool alma_settings_migrate_v5(const alma_settings_v5_t *old, alma_settings_t *out)
+{
+    if (!old || !out) return false;
+    alma_settings_defaults(out);
+    out->brightness = old->brightness;
+    out->volume = old->volume;
+    out->sleep_timeout_s = old->sleep_timeout_s;
+    out->quiet_start = old->quiet_start;
+    out->quiet_end = old->quiet_end;
+    out->lat = old->lat;
+    out->lon = old->lon;
+    out->outfit_override = old->outfit_override;
+    out->tap_gestures = old->tap_gestures;
+    out->imu_wake_mg = old->imu_wake_mg;
+    memcpy(out->pin, old->pin, sizeof(out->pin));
+    out->rituals_on = old->rituals_on;
+    out->lullaby_on = old->lullaby_on;
+    out->wake_start = old->wake_start;
+    out->wake_end = old->wake_end;
+    out->spinner_on = old->spinner_on;
+    out->spinner_sound = old->spinner_sound;
+    out->intentions_on = old->intentions_on;
+    out->breathing_on = old->breathing_on;
+    out->journal_on = old->journal_on;
+    out->pomodoro_focus_min = old->pomodoro_focus_min;
+    out->pomodoro_break_min = old->pomodoro_break_min;
+    out->pomodoro_long_break_min = old->pomodoro_long_break_min;
+    // A lat/lon Ana set by hand (anything but the London defaults)
+    // becomes the Manual override, so auto-detection never silently
+    // replaces a location she chose. The defaults migrate to Auto.
+    if (old->lat != 51.5f || old->lon != -0.12f) out->loc_mode = ALMA_LOC_MODE_MANUAL;
+    alma_settings_sanitise(out);   // a v5 blob predates the location rules
+    return true;
+}
+
 static void set_err(char *err, size_t cap, const char *msg)
 {
     if (err && cap) snprintf(err, cap, "%s", msg);
@@ -156,6 +197,10 @@ bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap)
     if (s->pomodoro_focus_min < 5 || s->pomodoro_focus_min > 90) { set_err(err, err_cap, "pomodoro_focus_min must be 5..90"); return false; }
     if (s->pomodoro_break_min < 1 || s->pomodoro_break_min > 30) { set_err(err, err_cap, "pomodoro_break_min must be 1..30"); return false; }
     if (s->pomodoro_long_break_min < 5 || s->pomodoro_long_break_min > 60) { set_err(err, err_cap, "pomodoro_long_break_min must be 5..60"); return false; }
+    if (s->loc_mode != ALMA_LOC_MODE_AUTO && s->loc_mode != ALMA_LOC_MODE_MANUAL) { set_err(err, err_cap, "loc_mode must be auto or manual"); return false; }
+    if (s->loc_lat < -90.0f || s->loc_lat > 90.0f) { set_err(err, err_cap, "loc_lat must be -90..90"); return false; }
+    if (s->loc_lon < -180.0f || s->loc_lon > 180.0f) { set_err(err, err_cap, "loc_lon must be -180..180"); return false; }
+    if (s->loc_at < 0) { set_err(err, err_cap, "loc_at must not be negative"); return false; }
     size_t pin_len = strlen(s->pin);
     if (pin_len != 0 && pin_len != 4) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
     for (size_t i = 0; i < pin_len; i++) {
@@ -185,6 +230,21 @@ void alma_settings_sanitise(alma_settings_t *s)
     s->pomodoro_focus_min = clampi(s->pomodoro_focus_min, 5, 90);
     s->pomodoro_break_min = clampi(s->pomodoro_break_min, 1, 30);
     s->pomodoro_long_break_min = clampi(s->pomodoro_long_break_min, 5, 60);
+    if (s->loc_mode != ALMA_LOC_MODE_MANUAL) s->loc_mode = ALMA_LOC_MODE_AUTO;
+    // A detected location outside the valid ranges (or exactly 0,0) is
+    // no detection at all: clear it rather than fetch weather for it.
+    if (s->loc_lat < -90.0f || s->loc_lat > 90.0f
+        || s->loc_lon < -180.0f || s->loc_lon > 180.0f
+        || (s->loc_lat == 0.0f && s->loc_lon == 0.0f)) {
+        s->loc_lat = 0.0f;
+        s->loc_lon = 0.0f;
+        s->loc_at = 0;
+        s->loc_city[0] = '\0';
+        s->loc_country[0] = '\0';
+    }
+    if (s->loc_at < 0) s->loc_at = 0;
+    s->loc_city[sizeof(s->loc_city) - 1] = '\0';
+    s->loc_country[sizeof(s->loc_country) - 1] = '\0';
     size_t pin_len = strnlen(s->pin, sizeof(s->pin));
     if (pin_len != 0 && pin_len != 4) s->pin[0] = '\0';
     for (size_t i = 0; i < pin_len && s->pin[0]; i++) {
@@ -345,6 +405,10 @@ bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *er
         } else if (!strcmp(key, "pomodoro_long_break_min")) {
             if (!parse_int(val, &iv)) { set_err(err, err_cap, "pomodoro_long_break_min must be a number"); return false; }
             next.pomodoro_long_break_min = iv;
+        } else if (!strcmp(key, "loc_mode")) {
+            if (!strcmp(val, "auto") || !strcmp(val, "0")) next.loc_mode = ALMA_LOC_MODE_AUTO;
+            else if (!strcmp(val, "manual") || !strcmp(val, "1")) next.loc_mode = ALMA_LOC_MODE_MANUAL;
+            else { set_err(err, err_cap, "loc_mode must be auto or manual"); return false; }
         } else if (!strcmp(key, "pin")) {
             if (strlen(val) >= sizeof(next.pin)) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
             memcpy(next.pin, val, strlen(val) + 1);
@@ -358,12 +422,42 @@ bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *er
     return true;
 }
 
+// Escape a string for JSON (the detected city/country come from a
+// network reply, so quotes, backslashes and control bytes must not
+// break the document). Truncates to fit, always NUL-terminates.
+static void json_escape(const char *in, char *out, size_t cap)
+{
+    size_t n = 0;
+    if (cap == 0) return;
+    for (size_t i = 0; in && in[i]; i++) {
+        unsigned char c = (unsigned char)in[i];
+        const char *esc = NULL;
+        char one[2] = { (char)c, '\0' };
+        char uni[8];
+        if (c == '"') esc = "\\\"";
+        else if (c == '\\') esc = "\\\\";
+        else if (c < 0x20) {
+            snprintf(uni, sizeof(uni), "\\u%04x", c);
+            esc = uni;
+        } else esc = one;
+        size_t len = strlen(esc);
+        if (n + len + 1 > cap) break;
+        memcpy(out + n, esc, len);
+        n += len;
+    }
+    out[n] = '\0';
+}
+
 void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
 {
     if (!buf || cap == 0) return;
     alma_settings_t d;
     alma_settings_defaults(&d);
     if (!s) s = &d;
+    char city[sizeof(s->loc_city) * 2];
+    char country[sizeof(s->loc_country) * 2];
+    json_escape(s->loc_city, city, sizeof(city));
+    json_escape(s->loc_country, country, sizeof(country));
     snprintf(buf, cap,
              "{\"brightness\":%d,\"volume\":%d,\"sleep_timeout_s\":%d,"
              "\"quiet_start\":%d,\"quiet_end\":%d,\"lat\":%.4f,\"lon\":%.4f,"
@@ -372,7 +466,9 @@ void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
              "\"spinner\":%s,\"spinner_sound\":%s,"
              "\"intentions\":%s,\"breathing\":%s,\"journal\":%s,"
              "\"pomodoro_focus_min\":%d,\"pomodoro_break_min\":%d,"
-             "\"pomodoro_long_break_min\":%d}",
+             "\"pomodoro_long_break_min\":%d,"
+             "\"loc_mode\":\"%s\",\"loc_lat\":%.4f,\"loc_lon\":%.4f,"
+             "\"loc_city\":\"%s\",\"loc_country\":\"%s\",\"loc_at\":%lld}",
              s->brightness, s->volume, s->sleep_timeout_s,
              s->quiet_start, s->quiet_end, (double)s->lat, (double)s->lon,
              s->outfit_override, s->tap_gestures ? "true" : "false",
@@ -382,7 +478,10 @@ void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
              s->spinner_on ? "true" : "false", s->spinner_sound ? "true" : "false",
              s->intentions_on ? "true" : "false", s->breathing_on ? "true" : "false",
              s->journal_on ? "true" : "false",
-             s->pomodoro_focus_min, s->pomodoro_break_min, s->pomodoro_long_break_min);
+             s->pomodoro_focus_min, s->pomodoro_break_min, s->pomodoro_long_break_min,
+             s->loc_mode == ALMA_LOC_MODE_MANUAL ? "manual" : "auto",
+             (double)s->loc_lat, (double)s->loc_lon, city, country,
+             (long long)s->loc_at);
 }
 
 #ifndef ALMA_SETTINGS_HOST_TEST
@@ -436,7 +535,8 @@ void alma_settings_init(void)
     nvs_handle_t h;
     if (nvs_open("alma", NVS_READONLY, &h) == ESP_OK) {
         // The stored blob may be v1 (foundations), v2 (rituals), v3
-        // (spinner), v4 (intentions) or v5 (Pomodoro). An older blob
+        // (spinner), v4 (intentions), v5 (Pomodoro) or v6 (location).
+        // An older blob
         // is upgraded in place: its fields are kept, the newer fields
         // take their defaults, and the upgraded blob is saved so the
         // migration only ever runs once.
@@ -444,6 +544,7 @@ void alma_settings_init(void)
         typedef struct { uint32_t magic; uint32_t version; alma_settings_v2_t settings; } stored_v2_t;
         typedef struct { uint32_t magic; uint32_t version; alma_settings_v3_t settings; } stored_v3_t;
         typedef struct { uint32_t magic; uint32_t version; alma_settings_v4_t settings; } stored_v4_t;
+        typedef struct { uint32_t magic; uint32_t version; alma_settings_v5_t settings; } stored_v5_t;
         uint8_t raw[sizeof(stored_t)];
         size_t n = sizeof(raw);
         bool migrated = false;
@@ -456,12 +557,20 @@ void alma_settings_init(void)
                 memcpy(&st, raw, sizeof(st));
                 s_settings = st.settings;
                 alma_settings_sanitise(&s_settings);
+            } else if (magic == ALMA_SETTINGS_MAGIC && version == 5
+                       && n == sizeof(stored_v5_t)) {
+                stored_v5_t old;
+                memcpy(&old, raw, sizeof(old));
+                if (alma_settings_migrate_v5(&old.settings, &s_settings)) {
+                    ESP_LOGI(TAG, "upgraded settings v5 -> v6 (location defaults)");
+                    migrated = true;
+                }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 4
                        && n == sizeof(stored_v4_t)) {
                 stored_v4_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v4(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v4 -> v5 (Pomodoro defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v4 -> v6 (Pomodoro + location defaults)");
                     migrated = true;
                 }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 3
@@ -469,7 +578,7 @@ void alma_settings_init(void)
                 stored_v3_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v3(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v3 -> v5 (intentions + Pomodoro defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v3 -> v6 (intentions + Pomodoro + location defaults)");
                     migrated = true;
                 }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 2
@@ -477,7 +586,7 @@ void alma_settings_init(void)
                 stored_v2_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v2(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v2 -> v5 (spinner + intentions + Pomodoro defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v2 -> v6 (spinner + intentions + Pomodoro + location defaults)");
                     migrated = true;
                 }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 1
@@ -485,7 +594,7 @@ void alma_settings_init(void)
                 stored_v1_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v1(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v1 -> v5 (ritual + spinner + intentions + Pomodoro defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v1 -> v6 (ritual + spinner + intentions + Pomodoro + location defaults)");
                     migrated = true;
                 }
             }
@@ -542,7 +651,7 @@ bool alma_settings_console(const char *line)
     const char *a = line + sizeof(P) - 1;
     if (strcmp(a, "?") != 0) return false;
     alma_settings_t s = alma_settings_get();
-    char json[640];
+    char json[896];
     alma_settings_to_json(&s, json, sizeof(json));
     printf("@alma_settings %s\n", json);
     fflush(stdout);

@@ -24,6 +24,7 @@ extern "C" {
 #include "alma_diag.h"
 #include "alma_intentions.h"
 #include "alma_pet.h"
+#include "alma_pomodoro.h"
 #include "alma_portal.h"
 #include "alma_ritual.h"
 #include "alma_settings.h"
@@ -88,6 +89,10 @@ void fill_status(cJSON *payload)
     cJSON_AddBoolToObject(payload, "spinner_open", alma_spinner_is_open());
     cJSON_AddStringToObject(payload, "intentions_state", alma_intentions_state_name(alma_intentions_state()));
     cJSON_AddNumberToObject(payload, "intentions_ticks", (double)alma_intentions_ticks());
+    cJSON_AddStringToObject(payload, "pomodoro_state", alma_pomodoro_state_name(alma_pomodoro_state()));
+    cJSON_AddBoolToObject(payload, "pomodoro_paused", alma_pomodoro_paused());
+    cJSON_AddNumberToObject(payload, "pomodoro_remaining_s", (double)alma_pomodoro_remaining_s());
+    cJSON_AddNumberToObject(payload, "pomodoro_focus_done", (double)alma_pomodoro_focus_done());
 
     // The same facts as one readable text block (for the reply and for
     // anyone who just wants to read it rather than parse JSON).
@@ -121,6 +126,10 @@ void fill_status(cJSON *payload)
     s.spinner_open = alma_spinner_is_open();
     s.intentions_state = alma_intentions_state_name(alma_intentions_state());
     s.intentions_ticks = alma_intentions_ticks();
+    s.pomodoro_state = alma_pomodoro_state_name(alma_pomodoro_state());
+    s.pomodoro_paused = alma_pomodoro_paused();
+    s.pomodoro_remaining_s = alma_pomodoro_remaining_s();
+    s.pomodoro_focus_done = alma_pomodoro_focus_done();
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -180,6 +189,9 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_INTENT_BREATHE: return "alma_intentions=breathe";
     case ALMA_DIAG_INTENT_DONE: return "alma_intentions=done";
     case ALMA_DIAG_INTENT_TICK: return "alma_intentions=tick:N";
+    case ALMA_DIAG_POMODORO_STATUS: return "alma_pomodoro?";
+    case ALMA_DIAG_POMODORO_OPEN: return "alma_pomodoro=open";
+    case ALMA_DIAG_POMODORO_CLOSE: return "alma_pomodoro=close";
     default: return "none";
     }
 }
@@ -282,6 +294,10 @@ static bool alma_invoke(const char *command, cJSON *params,
         case ALMA_DIAG_INTENT_CLOSE: case ALMA_DIAG_INTENT_BREATHE:
         case ALMA_DIAG_INTENT_DONE: case ALMA_DIAG_INTENT_TICK:
             handled = alma_intentions_console(line);
+            break;
+        case ALMA_DIAG_POMODORO_STATUS: case ALMA_DIAG_POMODORO_OPEN:
+        case ALMA_DIAG_POMODORO_CLOSE:
+            handled = alma_pomodoro_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:
             // No console handler: the fresh status below already carries

@@ -43,6 +43,9 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_intentions=close")) return ALMA_DIAG_INTENT_CLOSE;
     if (exact(line, "alma_intentions=breathe")) return ALMA_DIAG_INTENT_BREATHE;
     if (exact(line, "alma_intentions=done")) return ALMA_DIAG_INTENT_DONE;
+    if (exact(line, "alma_pomodoro?")) return ALMA_DIAG_POMODORO_STATUS;
+    if (exact(line, "alma_pomodoro=open")) return ALMA_DIAG_POMODORO_OPEN;
+    if (exact(line, "alma_pomodoro=close")) return ALMA_DIAG_POMODORO_CLOSE;
     // "alma_intentions=tick:N" — exactly one digit, 1..3, nothing after it.
     const char ti[] = "alma_intentions=tick:";
     size_t tn = sizeof(ti) - 1;
@@ -100,6 +103,17 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
                  s->batt_pct, s->batt_mv, s->batt_charging ? "yes" : "no",
                  s->batt_level ? s->batt_level : "?");
     }
+    // Pomodoro line: "pomodoro idle", or e.g.
+    // "pomodoro focus 24:31 (2/4 done)" / "pomodoro break 4:12 paused (1/4 done)".
+    char pomodoro_line[64];
+    if (!s->pomodoro_state || !strcmp(s->pomodoro_state, "idle")) {
+        snprintf(pomodoro_line, sizeof(pomodoro_line), "idle");
+    } else {
+        snprintf(pomodoro_line, sizeof(pomodoro_line), "%s %d:%02d%s (%d/4 done)",
+                 s->pomodoro_state, s->pomodoro_remaining_s / 60,
+                 s->pomodoro_remaining_s % 60,
+                 s->pomodoro_paused ? " paused" : "", s->pomodoro_focus_done);
+    }
     // One fact per line, in a fixed order, so a human (or Muse) can scan it
     // and so a missing field is obvious rather than silently absent.
     snprintf(buf, cap,
@@ -112,6 +126,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "ritual %s\n"
              "spinner best %u rpm %s\n"
              "intentions %s %d/3 ticks\n"
+             "pomodoro %s\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
              "battery %s\n"
@@ -131,6 +146,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              s->ritual_state ? s->ritual_state : "idle",
              (unsigned)s->spinner_best_rpm, s->spinner_open ? "(open)" : "(closed)",
              s->intentions_state ? s->intentions_state : "idle", s->intentions_ticks,
+             pomodoro_line,
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,

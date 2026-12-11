@@ -29,7 +29,7 @@ run "battery (thresholds + sustained-critical + runtime)" \
 run "sleep (wake-on-pickup classifier)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_sleep_test.c -o /tmp/alma_sleep_test && /tmp/alma_sleep_test'
 
-run "settings (defaults + validation + query parsing + JSON + v1 migration)" \
+run "settings (defaults + validation + query parsing + JSON + migration)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_settings_test.c -o /tmp/alma_settings_test && /tmp/alma_settings_test'
 
 run "rituals (state machine + lines + lullaby)" \
@@ -40,6 +40,9 @@ run "spinner (physics + drag/fling + reward/best + entry)" \
 
 run "intentions (morning prompt + ticks + breathing + lines)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_intentions_test.c -o /tmp/alma_intentions_test -lm && /tmp/alma_intentions_test'
+
+run "pomodoro (timer cycle + long break + pause/cancel + settings v5)" \
+    bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_pomodoro_test.c -o /tmp/alma_pomodoro_test && /tmp/alma_pomodoro_test'
 
 run "manifest script (build-time check, good + bad cases)" \
     bash -c 'set -e

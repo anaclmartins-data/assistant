@@ -93,6 +93,9 @@ static const char PAGE[] =
     "<option value=on%s>On</option><option value=off%s>Off</option></select></label>"
     "<label>Journal prompt with intentions<select name=journal>"
     "<option value=on%s>On</option><option value=off%s>Off</option></select></label>"
+    "<label>Pomodoro focus minutes (5-90)<input name=pomodoro_focus_min type=number min=5 max=90 value=%d></label>"
+    "<label>Pomodoro break minutes (1-30)<input name=pomodoro_break_min type=number min=1 max=30 value=%d></label>"
+    "<label>Pomodoro long break minutes, after 4 focus sessions (5-60)<input name=pomodoro_long_break_min type=number min=5 max=60 value=%d></label>"
     "<label>Portal PIN (4 digits, blank = keep current)<input name=pin type=password inputmode=numeric maxlength=4 value=''></label>"
     "<label><input type=checkbox name=clear_pin value=1> Remove the PIN</label>"
     "<input type=hidden name=auth_pin value='%s'>"
@@ -105,7 +108,8 @@ static const char PAGE[] =
     "<input type=hidden name=auth_pin value='%s'>"
     "<button type=submit name=action value=open>Open the morning intentions</button> "
     "<button type=submit name=action value=breathe>Start the 2-minute breathing</button></form>"
-    "<p class=small>Tip: hold Alma's face for a second to open the fidget spinner.</p>"
+    "<p class=small>Tip: hold Alma's face for a second to open the fidget spinner. "
+    "Start a Pomodoro from the Pomodoro row on Alma's Settings menu.</p>"
     "<p class=small>Only reachable on your home Wi-Fi. %s</p>"
     "</body></html>";
 
@@ -157,6 +161,7 @@ static esp_err_t get_root(httpd_req_t *req)
                      s.intentions_on ? sel : no, s.intentions_on ? no : sel,
                      s.breathing_on ? sel : no, s.breathing_on ? no : sel,
                      s.journal_on ? sel : no, s.journal_on ? no : sel,
+                     s.pomodoro_focus_min, s.pomodoro_break_min, s.pomodoro_long_break_min,
                      auth, auth, auth,
                      s.pin[0] ? "A PIN is set." : "No PIN is set — anyone on your Wi-Fi can open this page.");
     (void)n;
@@ -170,7 +175,7 @@ static esp_err_t get_api(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "application/json", "{\"error\":\"forbidden\"}");
     alma_settings_t s = alma_settings_get();
-    char json[512];
+    char json[640];
     alma_settings_to_json(&s, json, sizeof(json));
     return send_text(req, 200, "application/json", json);
 }

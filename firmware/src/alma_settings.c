@@ -29,6 +29,9 @@ void alma_settings_defaults(alma_settings_t *s)
     s->intentions_on = true;
     s->breathing_on = true;
     s->journal_on = true;
+    s->pomodoro_focus_min = 25;
+    s->pomodoro_break_min = 5;
+    s->pomodoro_long_break_min = 15;
 }
 
 bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *out)
@@ -98,6 +101,34 @@ bool alma_settings_migrate_v3(const alma_settings_v3_t *old, alma_settings_t *ou
     return true;
 }
 
+bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *out)
+{
+    if (!old || !out) return false;
+    alma_settings_defaults(out);
+    out->brightness = old->brightness;
+    out->volume = old->volume;
+    out->sleep_timeout_s = old->sleep_timeout_s;
+    out->quiet_start = old->quiet_start;
+    out->quiet_end = old->quiet_end;
+    out->lat = old->lat;
+    out->lon = old->lon;
+    out->outfit_override = old->outfit_override;
+    out->tap_gestures = old->tap_gestures;
+    out->imu_wake_mg = old->imu_wake_mg;
+    memcpy(out->pin, old->pin, sizeof(out->pin));
+    out->rituals_on = old->rituals_on;
+    out->lullaby_on = old->lullaby_on;
+    out->wake_start = old->wake_start;
+    out->wake_end = old->wake_end;
+    out->spinner_on = old->spinner_on;
+    out->spinner_sound = old->spinner_sound;
+    out->intentions_on = old->intentions_on;
+    out->breathing_on = old->breathing_on;
+    out->journal_on = old->journal_on;
+    alma_settings_sanitise(out);   // a v4 blob predates the Pomodoro rules
+    return true;
+}
+
 static void set_err(char *err, size_t cap, const char *msg)
 {
     if (err && cap) snprintf(err, cap, "%s", msg);
@@ -122,6 +153,9 @@ bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap)
     if (s->wake_start < 0 || s->wake_start > 23) { set_err(err, err_cap, "wake_start must be 0..23"); return false; }
     if (s->wake_end < 0 || s->wake_end > 23) { set_err(err, err_cap, "wake_end must be 0..23"); return false; }
     if (s->wake_start == s->wake_end) { set_err(err, err_cap, "wake_start and wake_end must differ"); return false; }
+    if (s->pomodoro_focus_min < 5 || s->pomodoro_focus_min > 90) { set_err(err, err_cap, "pomodoro_focus_min must be 5..90"); return false; }
+    if (s->pomodoro_break_min < 1 || s->pomodoro_break_min > 30) { set_err(err, err_cap, "pomodoro_break_min must be 1..30"); return false; }
+    if (s->pomodoro_long_break_min < 5 || s->pomodoro_long_break_min > 60) { set_err(err, err_cap, "pomodoro_long_break_min must be 5..60"); return false; }
     size_t pin_len = strlen(s->pin);
     if (pin_len != 0 && pin_len != 4) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
     for (size_t i = 0; i < pin_len; i++) {
@@ -148,6 +182,9 @@ void alma_settings_sanitise(alma_settings_t *s)
     s->wake_start = clampi(s->wake_start, 0, 23);
     s->wake_end = clampi(s->wake_end, 0, 23);
     if (s->wake_start == s->wake_end) { s->wake_start = 6; s->wake_end = 10; }
+    s->pomodoro_focus_min = clampi(s->pomodoro_focus_min, 5, 90);
+    s->pomodoro_break_min = clampi(s->pomodoro_break_min, 1, 30);
+    s->pomodoro_long_break_min = clampi(s->pomodoro_long_break_min, 5, 60);
     size_t pin_len = strnlen(s->pin, sizeof(s->pin));
     if (pin_len != 0 && pin_len != 4) s->pin[0] = '\0';
     for (size_t i = 0; i < pin_len && s->pin[0]; i++) {
@@ -299,6 +336,15 @@ bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *er
         } else if (!strcmp(key, "journal")) {
             if (!parse_bool(val, &bv)) { set_err(err, err_cap, "journal must be on/off"); return false; }
             next.journal_on = bv;
+        } else if (!strcmp(key, "pomodoro_focus_min")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "pomodoro_focus_min must be a number"); return false; }
+            next.pomodoro_focus_min = iv;
+        } else if (!strcmp(key, "pomodoro_break_min")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "pomodoro_break_min must be a number"); return false; }
+            next.pomodoro_break_min = iv;
+        } else if (!strcmp(key, "pomodoro_long_break_min")) {
+            if (!parse_int(val, &iv)) { set_err(err, err_cap, "pomodoro_long_break_min must be a number"); return false; }
+            next.pomodoro_long_break_min = iv;
         } else if (!strcmp(key, "pin")) {
             if (strlen(val) >= sizeof(next.pin)) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
             memcpy(next.pin, val, strlen(val) + 1);
@@ -324,7 +370,9 @@ void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
              "\"outfit\":%d,\"tap_gestures\":%s,\"imu_wake_mg\":%d,\"pin_set\":%s,"
              "\"rituals\":%s,\"lullaby\":%s,\"wake_start\":%d,\"wake_end\":%d,"
              "\"spinner\":%s,\"spinner_sound\":%s,"
-             "\"intentions\":%s,\"breathing\":%s,\"journal\":%s}",
+             "\"intentions\":%s,\"breathing\":%s,\"journal\":%s,"
+             "\"pomodoro_focus_min\":%d,\"pomodoro_break_min\":%d,"
+             "\"pomodoro_long_break_min\":%d}",
              s->brightness, s->volume, s->sleep_timeout_s,
              s->quiet_start, s->quiet_end, (double)s->lat, (double)s->lon,
              s->outfit_override, s->tap_gestures ? "true" : "false",
@@ -333,7 +381,8 @@ void alma_settings_to_json(const alma_settings_t *s, char *buf, size_t cap)
              s->wake_start, s->wake_end,
              s->spinner_on ? "true" : "false", s->spinner_sound ? "true" : "false",
              s->intentions_on ? "true" : "false", s->breathing_on ? "true" : "false",
-             s->journal_on ? "true" : "false");
+             s->journal_on ? "true" : "false",
+             s->pomodoro_focus_min, s->pomodoro_break_min, s->pomodoro_long_break_min);
 }
 
 #ifndef ALMA_SETTINGS_HOST_TEST
@@ -387,13 +436,14 @@ void alma_settings_init(void)
     nvs_handle_t h;
     if (nvs_open("alma", NVS_READONLY, &h) == ESP_OK) {
         // The stored blob may be v1 (foundations), v2 (rituals), v3
-        // (spinner) or v4 (intentions). An older blob is upgraded in
-        // place: its fields are kept, the newer fields take their
-        // defaults, and the upgraded blob is saved so the migration
-        // only ever runs once.
+        // (spinner), v4 (intentions) or v5 (Pomodoro). An older blob
+        // is upgraded in place: its fields are kept, the newer fields
+        // take their defaults, and the upgraded blob is saved so the
+        // migration only ever runs once.
         typedef struct { uint32_t magic; uint32_t version; alma_settings_v1_t settings; } stored_v1_t;
         typedef struct { uint32_t magic; uint32_t version; alma_settings_v2_t settings; } stored_v2_t;
         typedef struct { uint32_t magic; uint32_t version; alma_settings_v3_t settings; } stored_v3_t;
+        typedef struct { uint32_t magic; uint32_t version; alma_settings_v4_t settings; } stored_v4_t;
         uint8_t raw[sizeof(stored_t)];
         size_t n = sizeof(raw);
         bool migrated = false;
@@ -406,12 +456,20 @@ void alma_settings_init(void)
                 memcpy(&st, raw, sizeof(st));
                 s_settings = st.settings;
                 alma_settings_sanitise(&s_settings);
+            } else if (magic == ALMA_SETTINGS_MAGIC && version == 4
+                       && n == sizeof(stored_v4_t)) {
+                stored_v4_t old;
+                memcpy(&old, raw, sizeof(old));
+                if (alma_settings_migrate_v4(&old.settings, &s_settings)) {
+                    ESP_LOGI(TAG, "upgraded settings v4 -> v5 (Pomodoro defaults)");
+                    migrated = true;
+                }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 3
                        && n == sizeof(stored_v3_t)) {
                 stored_v3_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v3(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v3 -> v4 (intentions defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v3 -> v5 (intentions + Pomodoro defaults)");
                     migrated = true;
                 }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 2
@@ -419,7 +477,7 @@ void alma_settings_init(void)
                 stored_v2_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v2(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v2 -> v4 (spinner + intentions defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v2 -> v5 (spinner + intentions + Pomodoro defaults)");
                     migrated = true;
                 }
             } else if (magic == ALMA_SETTINGS_MAGIC && version == 1
@@ -427,7 +485,7 @@ void alma_settings_init(void)
                 stored_v1_t old;
                 memcpy(&old, raw, sizeof(old));
                 if (alma_settings_migrate_v1(&old.settings, &s_settings)) {
-                    ESP_LOGI(TAG, "upgraded settings v1 -> v4 (ritual + spinner + intentions defaults)");
+                    ESP_LOGI(TAG, "upgraded settings v1 -> v5 (ritual + spinner + intentions + Pomodoro defaults)");
                     migrated = true;
                 }
             }
@@ -437,7 +495,7 @@ void alma_settings_init(void)
     }
     s_loaded = true;
     apply(&s_settings);
-    ESP_LOGI(TAG, "ready: brightness %d volume %d quiet %02d-%02d lat %.2f lon %.2f outfit %d taps %s pin %s rituals %s lullaby %s wake %02d-%02d spinner %s sound %s intentions %s breathing %s journal %s",
+    ESP_LOGI(TAG, "ready: brightness %d volume %d quiet %02d-%02d lat %.2f lon %.2f outfit %d taps %s pin %s rituals %s lullaby %s wake %02d-%02d spinner %s sound %s intentions %s breathing %s journal %s pomodoro %d/%d/%d",
              s_settings.brightness, s_settings.volume, s_settings.quiet_start, s_settings.quiet_end,
              (double)s_settings.lat, (double)s_settings.lon, s_settings.outfit_override,
              s_settings.tap_gestures ? "on" : "off", s_settings.pin[0] ? "set" : "not set",
@@ -445,7 +503,9 @@ void alma_settings_init(void)
              s_settings.wake_start, s_settings.wake_end,
              s_settings.spinner_on ? "on" : "off", s_settings.spinner_sound ? "on" : "off",
              s_settings.intentions_on ? "on" : "off", s_settings.breathing_on ? "on" : "off",
-             s_settings.journal_on ? "on" : "off");
+             s_settings.journal_on ? "on" : "off",
+             s_settings.pomodoro_focus_min, s_settings.pomodoro_break_min,
+             s_settings.pomodoro_long_break_min);
 }
 
 alma_settings_t alma_settings_get(void)
@@ -482,7 +542,7 @@ bool alma_settings_console(const char *line)
     const char *a = line + sizeof(P) - 1;
     if (strcmp(a, "?") != 0) return false;
     alma_settings_t s = alma_settings_get();
-    char json[512];
+    char json[640];
     alma_settings_to_json(&s, json, sizeof(json));
     printf("@alma_settings %s\n", json);
     fflush(stdout);

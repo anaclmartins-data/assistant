@@ -47,8 +47,13 @@
 //     alma_settings_migrate_v3() upgrades it the same way. The
 //     gentle-wake window (wake_start/wake_end) is reused as the
 //     morning prompt window — no new window fields were needed.
+//   pomodoro_focus_min / pomodoro_break_min / pomodoro_long_break_min
+//     (defaults 25 / 5 / 15) — the Pomodoro timer session lengths
+//     (alma_pomodoro.c). Version 5 appended these three fields after
+//     the morning-intentions fields, so a v4 blob is a prefix of a v5
+//     blob; alma_settings_migrate_v4() upgrades it the same way.
 //
-// The pure part (defaults, validation, query-string parsing, JSON, v1/v2/v3
+// The pure part (defaults, validation, query-string parsing, JSON, v1..v4
 // migration) is host-tested; the NVS load/save/apply part is ESP-only.
 #pragma once
 #include <stdbool.h>
@@ -56,7 +61,7 @@
 #include <stdint.h>
 
 #define ALMA_SETTINGS_MAGIC 0xA17E7701u
-#define ALMA_SETTINGS_VERSION 4
+#define ALMA_SETTINGS_VERSION 5
 
 // The v1 layout (foundations): every field up to and including pin, in
 // the same order. A stored v1 blob is magic + version 1 + this struct.
@@ -133,6 +138,32 @@ typedef struct {
     bool intentions_on;   // default true: morning intentions prompt after wake
     bool breathing_on;    // default true: 2-minute breathing available
     bool journal_on;      // default true: journal prompt shown with intentions
+} alma_settings_v4_t;
+
+typedef struct {
+    int brightness;       // 10..100
+    int volume;           // 0..100
+    int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
+    int quiet_start;      // 0..23, default 22
+    int quiet_end;        // 0..23, default 7
+    float lat;            // -90..90, default 51.5 (London)
+    float lon;            // -180..180, default -0.12
+    int outfit_override;  // -1 = automatic, 0..6 = forced outfit
+    bool tap_gestures;    // default true
+    int imu_wake_mg;      // 100..1000, default 350
+    char pin[5];          // "" or exactly 4 digits, never logged
+    bool rituals_on;      // default true: goodnight/wake rituals run
+    bool lullaby_on;      // default true: lullaby before sleep (quiet)
+    int wake_start;       // 0..23, default 6 (gentle-wake window start)
+    int wake_end;        // 0..23, default 10 (gentle-wake window end)
+    bool spinner_on;      // default true: fidget spinner game available
+    bool spinner_sound;   // default true: tick sound while spinning
+    bool intentions_on;   // default true: morning intentions prompt after wake
+    bool breathing_on;    // default true: 2-minute breathing available
+    bool journal_on;      // default true: journal prompt shown with intentions
+    int pomodoro_focus_min;       // 5..90, default 25 (focus session)
+    int pomodoro_break_min;       // 1..30, default 5 (short break)
+    int pomodoro_long_break_min;  // 5..60, default 15 (after 4 focus sessions)
 } alma_settings_t;
 
 // Upgrade a stored v1 blob to v2: v1 fields are kept as-is, the four
@@ -145,6 +176,9 @@ bool alma_settings_migrate_v2(const alma_settings_v2_t *old, alma_settings_t *ou
 // morning-intentions fields take their defaults. Returns false when old
 // is NULL.
 bool alma_settings_migrate_v3(const alma_settings_v3_t *old, alma_settings_t *out);
+// Upgrade a stored v4 blob to v5: v4 fields are kept as-is, the three
+// Pomodoro lengths take their defaults. Returns false when old is NULL.
+bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *out);
 
 void alma_settings_defaults(alma_settings_t *s);
 // Strict check for portal/console input: false + a reason in err when any

@@ -16,6 +16,7 @@
 #include "alma_diag.h"
 #include "alma_intentions.h"
 #include "alma_pet.h"
+#include "alma_pomodoro.h"
 #include "alma_ritual.h"
 #include "alma_settings.h"
 #include "alma_spinner.h"
@@ -96,7 +97,9 @@ static void on_sleep(lv_event_t *e)
     (void)e;
     // Sleep from the game or the morning prompt: put the toy / panel
     // away first, then the goodnight ritual runs as usual (the panel is
-    // gone by the time she sleeps).
+    // gone by the time she sleeps). The Pomodoro panel is deliberately
+    // left alone: the timer keeps counting while she sleeps, and Ana
+    // wakes to the live countdown (X cancels it).
     alma_spinner_close_ui();
     alma_intentions_close_ui();
     alma_pet_view_t v;
@@ -144,6 +147,7 @@ void alma_ui_canvas_event(lv_event_t *e)
         if (!s_press_down) return;
         s_press_down = false;
         if (alma_spinner_is_open()) return;   // already playing
+        if (alma_pomodoro_is_open()) return;  // the timer panel owns the face
         if (!alma_spinner_long_press((now_us - s_press_us) / 1000, s_press_moved_px)) return;
         // A hold is not a tap: if LVGL still sends a CLICKED for this
         // press, alma_ui_tap() must ignore it (no pet/feed/sleep).
@@ -201,6 +205,9 @@ void alma_ui_tap(void)
     // belong to the prompt (its own buttons); they must not pet, feed
     // or sleep her.
     if (alma_intentions_is_open()) return;
+    // While the Pomodoro panel is open, taps on the face belong to the
+    // timer (tap pauses/resumes); they must not pet, feed or sleep her.
+    if (alma_pomodoro_is_open()) return;
     // A tap during the goodnight wind-down cancels it: Ana changed her
     // mind, so Alma stays up. The tap then still counts as a pet below.
     if (alma_ritual_winding_down()) alma_ritual_skip();
@@ -277,6 +284,7 @@ void alma_ui_build(lv_obj_t *face)
 {
     s_face = face;
     alma_spinner_set_face(face);   // the game opens its panel on the face
+    alma_pomodoro_set_face(face);  // the timer opens its panel on the face
     s_feed_btn = mini_button(face, "Feed", LV_ALIGN_BOTTOM_LEFT, 10, on_feed, NULL);
     s_sleep_btn = mini_button(face, "Sleep", LV_ALIGN_BOTTOM_RIGHT, -10, on_sleep, &s_sleep_lbl);
     /* Buttons must stay above the answer layer even if the build order

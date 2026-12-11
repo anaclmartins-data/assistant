@@ -83,6 +83,13 @@ int main(void)
     CHECK(alma_diag_parse("alma_intentions=tick:x", &o) == ALMA_DIAG_NONE, "intentions tick x refused");
     CHECK(alma_diag_parse("alma_intentions=tick:", &o) == ALMA_DIAG_NONE, "intentions tick empty refused");
     CHECK(alma_diag_parse("alma_intentions=delete", &o) == ALMA_DIAG_NONE, "intentions unknown verb refused");
+    // Pomodoro: the three allow-listed lines only.
+    CHECK(alma_diag_parse("alma_pomodoro?", &o) == ALMA_DIAG_POMODORO_STATUS, "pomodoro status");
+    CHECK(alma_diag_parse("alma_pomodoro=open", &o) == ALMA_DIAG_POMODORO_OPEN, "pomodoro open");
+    CHECK(alma_diag_parse("alma_pomodoro=close", &o) == ALMA_DIAG_POMODORO_CLOSE, "pomodoro close");
+    CHECK(alma_diag_parse("alma_pomodoro=pause", &o) == ALMA_DIAG_NONE, "pomodoro pause refused (tap pauses)");
+    CHECK(alma_diag_parse("alma_pomodoro=25", &o) == ALMA_DIAG_NONE, "pomodoro length write refused");
+    CHECK(alma_diag_parse("alma_pomodoro=open ", &o) == ALMA_DIAG_NONE, "pomodoro trailing space refused");
     CHECK(alma_diag_parse("alma_battery=100", &o) == ALMA_DIAG_NONE, "battery write refused");
     CHECK(alma_diag_parse("rm -rf /", &o) == ALMA_DIAG_NONE, "shell refused");
     CHECK(alma_diag_parse("", &o) == ALMA_DIAG_NONE, "empty refused");
@@ -120,6 +127,13 @@ int main(void)
     CHECK(strstr(buf, "ritual idle") != NULL, "status has ritual line (NULL -> idle)");
     CHECK(strstr(buf, "spinner best 0 rpm (closed)") != NULL, "status has spinner line (0, closed)");
     CHECK(strstr(buf, "intentions idle 0/3 ticks") != NULL, "status has intentions line (NULL -> idle, 0 ticks)");
+    CHECK(strstr(buf, "pomodoro idle") != NULL, "status has pomodoro line (NULL -> idle)");
+    s.pomodoro_state = "focus"; s.pomodoro_remaining_s = 1471; s.pomodoro_focus_done = 2;
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "pomodoro focus 24:31 (2/4 done)") != NULL, "status has pomodoro focus line");
+    s.pomodoro_state = "break"; s.pomodoro_remaining_s = 252; s.pomodoro_paused = true; s.pomodoro_focus_done = 1;
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "pomodoro break 4:12 paused (1/4 done)") != NULL, "status has pomodoro paused break line");
     s.intentions_state = "prompting"; s.intentions_ticks = 2;
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "intentions prompting 2/3 ticks") != NULL, "status has intentions prompting line");

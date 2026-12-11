@@ -77,10 +77,10 @@ index 4fe79ec..65612d7 100644
      /* What "charged" is for Display > Sleep when charged
       * (muse_charged.h): MUSE_CHARGED_DONE where read_power fills charge_done
 diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
-index b5a9d44..d1819d6 100644
+index b5a9d44..a5db0db 100644
 --- a/esp32/components/muse/muse_settings_ui.c
 +++ b/esp32/components/muse/muse_settings_ui.c
-@@ -2414,6 +2414,21 @@ static void build_pass_lock_page(lv_obj_t *tile)
+@@ -2414,6 +2414,33 @@ static void build_pass_lock_page(lv_obj_t *tile)
  /* ---------- About ---------- */
  
  static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
@@ -99,10 +99,22 @@ index b5a9d44..d1819d6 100644
 +        alma_update_check();
 +    }
 +}
++/* Alma: Pomodoro timer (main/alma_pomodoro.c). The home-menu row opens
++ * the timer panel on the face (starting a focus session when idle);
++ * the row's value shows the countdown while a session runs. */
++extern bool alma_pomodoro_open_ui(void);
++extern void alma_pomodoro_menu_value(char *buf, size_t cap);
++static lv_obj_t *s_home_pomodoro;
++static void on_pomodoro(lv_event_t *e)
++{
++    (void)e;
++    alma_pomodoro_open_ui();
++    muse_ui_show_face();
++}
  static const char *about_hint(void)
  {
      return muse_settings_developer() ? "Muse Gadgets. Developer mode is on." : "Muse Gadgets. Tap FW five times for developer mode.";
-@@ -2431,6 +2446,8 @@ static void build_about_page(lv_obj_t *tile)
+@@ -2431,6 +2458,8 @@ static void build_about_page(lv_obj_t *tile)
      lv_obj_add_event_cb(lv_obj_get_parent(s_about_fw), on_about_fw, LV_EVENT_CLICKED, NULL);
      s_about_id = info_row(list, "ID");
      s_about_reset = info_row(list, "Last reset");
@@ -111,7 +123,7 @@ index b5a9d44..d1819d6 100644
      s_about_note = note(list, about_hint());
      s_fw_taps = 0;
  }
-@@ -2443,6 +2460,11 @@ static void tick_about(void)
+@@ -2443,6 +2472,11 @@ static void tick_about(void)
      muse_ble_status(&b);
      set_text(s_about_id, b.name);
      set_text(s_about_reset, muse_settings_ui_last_reset());
@@ -123,18 +135,46 @@ index b5a9d44..d1819d6 100644
      /* The tap counter goes back to the hint once the taps stop. */
      if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
          s_fw_taps = 0;
-@@ -3683,7 +3705,8 @@ static void tick_home(void)
+@@ -3502,8 +3536,9 @@ static void on_apps_sw(lv_event_t *e)
+ #endif
+ 
+ /* The rows in this order, each left out when the board lacks it:
+- * Live call, Sound, Display, Talk, Battery, Bluetooth, Wi-Fi, Muse, About,
+- * Power off, Developer. Sound is left out with no speaker and no mic
++ * Live call, Pomodoro (Alma), Sound, Display, Talk, Battery, Bluetooth,
++ * Wi-Fi, Muse, About, Power off, Developer. Sound is left out with no
++ * speaker and no mic
+  * (screen_only(): the brightness is on Display); with CONFIG_MUSE_APP_VIEW,
+  * Run apps and Apps follow Muse. */
+ static void build_home(lv_obj_t *tile)
+@@ -3519,6 +3554,9 @@ static void build_home(lv_obj_t *tile)
+         icon_row(list, MUSE_ICON_CALL, "Live call", &s_home_call, on_call, NULL);
+     }
+ #endif
++    /* Alma: the Pomodoro timer — a feature, not a setting, so it sits
++     * near the top. Tapping it opens the timer on the face. */
++    row(list, LV_SYMBOL_REFRESH, "Pomodoro", &s_home_pomodoro, on_pomodoro, NULL);
+     s_home_sound = NULL;
+     if (!screen_only()) {
+         icon_row(list, MUSE_ICON_VOLUME_UP, "Sound", &s_home_sound, on_nav, (void *)&SOUND);
+@@ -3683,7 +3721,14 @@ static void tick_home(void)
          }
      }
  #endif
 -    set_text(s_home_about, esp_app_get_description()->version);
 +    /* Alma: a newer release is on offer (background check, alma_update.c). */
 +    set_text(s_home_about, alma_update_state(NULL, 0) == ALMA_UPD_AVAILABLE ? "Update" : esp_app_get_description()->version);
++    /* Alma: the Pomodoro countdown on its menu row (alma_pomodoro.c). */
++    if (s_home_pomodoro) {
++        char pbuf[24];
++        alma_pomodoro_menu_value(pbuf, sizeof(pbuf));
++        set_text(s_home_pomodoro, pbuf);
++    }
      if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
          set_text(s_about, w.ip);
      } else {
 diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
-index d3050f3..a19ce58 100644
+index d3050f3..ec98c49 100644
 --- a/esp32/components/muse/muse_ui.c
 +++ b/esp32/components/muse/muse_ui.c
 @@ -1052,9 +1052,13 @@ static void build_button_icons(lv_obj_t *face)
@@ -151,17 +191,15 @@ index d3050f3..a19ce58 100644
      if (!s_volume_swipe.claimed) {
          muse_state_make_happy();
  #if CONFIG_MUSE_AVATAR_SYNC
-@@ -2070,8 +2070,9 @@ static void build_screen(void)
-     muse_image_init();
-     s_canvas = lv_image_create(face);
-     lv_image_set_src(s_canvas, &s_muse_src);
-     lv_obj_align(s_canvas, LV_ALIGN_CENTER, 0, s_big_y);
+@@ -2074,6 +2078,7 @@ static void build_screen(void)
      s_muse_y = s_big_y;
      lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
      lv_obj_add_event_cb(s_canvas, on_canvas_clicked, LV_EVENT_CLICKED, NULL);
 +    lv_obj_add_event_cb(s_canvas, alma_ui_canvas_event, LV_EVENT_ALL, NULL);   /* Alma: long-press opens the spinner (alma_ui.c) */
      if (muse_board->touch && muse_board->audio_init && !s_home) {   /* not on the v1.0 home: see build_screen's face */
-@@ -2262,6 +2265,7 @@ static void build_screen(void)
+         lv_obj_add_event_cb(s_canvas, on_volume_swipe, LV_EVENT_ALL, NULL);
+     }
+@@ -2262,6 +2267,7 @@ static void build_screen(void)
      }
  
      build_answer(face, ring_in);
@@ -170,10 +208,10 @@ index d3050f3..a19ce58 100644
  
  
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..8925a08 100644
+index 8ea7608..4e8089d 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,20 @@ set(GADGET_SRCS
+@@ -38,6 +38,21 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -191,10 +229,11 @@ index 8ea7608..8925a08 100644
 +    "alma_ritual.c"
 +    "alma_spinner.c"
 +    "alma_intentions.c"
++    "alma_pomodoro.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
-@@ -72,6 +83,7 @@ set(GADGET_REQUIRES
+@@ -72,6 +87,7 @@ set(GADGET_REQUIRES
      esp_event
      esp_netif
      esp_http_client
@@ -202,7 +241,7 @@ index 8ea7608..8925a08 100644
      app_update
      bootloader_support   # otadata entries (commit_pending_image)
      esp_app_format
-@@ -221,6 +233,11 @@ idf_component_register(
+@@ -221,6 +237,11 @@ idf_component_register(
      REQUIRES ${GADGET_REQUIRES}
  )
  
@@ -215,10 +254,10 @@ index 8ea7608..8925a08 100644
  if(control_component)
      target_compile_definitions(${COMPONENT_LIB} PRIVATE
 diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
-index 1b75bc0..0178c83 100644
+index 1b75bc0..c483d66 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
-@@ -48,6 +48,16 @@
+@@ -48,6 +48,17 @@
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
@@ -232,10 +271,11 @@ index 1b75bc0..0178c83 100644
 +extern void alma_ritual_init(void);
 +extern void alma_spinner_init(void);
 +extern void alma_intentions_init(void);
++extern void alma_pomodoro_init(void);
  #endif
  #include "session_image.h"
  #include "mg_face.h"
-@@ -956,6 +963,16 @@ static bool console_line(const char *line) {
+@@ -956,6 +967,17 @@ static bool console_line(const char *line) {
  #endif
  
  void muse_glue_start(void) {
@@ -248,15 +288,16 @@ index 1b75bc0..0178c83 100644
 +    alma_ritual_init();   // Alma: sleepy/wake rituals (alma_ritual.c) — after pet/sleep/settings
 +    alma_spinner_init();  // Alma: fidget spinner game (alma_spinner.c) — after settings/pet
 +    alma_intentions_init(); // Alma: morning intentions mind coach (alma_intentions.c) — after rituals/spinner
++    alma_pomodoro_init(); // Alma: Pomodoro timer (alma_pomodoro.c) — after settings/pet
 +    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..57eb3db 100644
+index 3687f5d..c34b40d 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -18,6 +18,15 @@
+@@ -18,6 +18,16 @@
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
@@ -269,10 +310,11 @@ index 3687f5d..57eb3db 100644
 +extern bool alma_settings_console(const char *line);
 +extern bool alma_ritual_console(const char *line);
 +extern bool alma_spinner_console(const char *line);
++extern bool alma_pomodoro_console(const char *line);
  
  #include <stdio.h>
  #include <string.h>
-@@ -120,6 +127,15 @@ done:
+@@ -120,6 +130,16 @@ done:
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
@@ -284,6 +326,7 @@ index 3687f5d..57eb3db 100644
 +    if (alma_settings_console(line)) return true;  // Alma: >alma_settings?
 +    if (alma_ritual_console(line)) return true;    // Alma: >alma_ritual?|=goodnight|=wake|=skip
 +    if (alma_spinner_console(line)) return true;   // Alma: >alma_spinner?|=open|=close|=spin:RPM|=reset-best
++    if (alma_pomodoro_console(line)) return true;  // Alma: >alma_pomodoro?|=open|=close
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.

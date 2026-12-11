@@ -17,7 +17,8 @@
 // alma_update?|=check|=install, alma_battery?, alma_sleep?|=sleep|=wake,
 // alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip,
 // alma_spinner?|=open|=close|=spin:RPM|=reset-best,
-// alma_intentions?|=open|=close|=breathe|=done|=tick:1..3.
+// alma_intentions?|=open|=close|=breathe|=done|=tick:1..3,
+// alma_pomodoro?|=open|=close.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -60,6 +61,9 @@ typedef enum {
     ALMA_DIAG_INTENT_BREATHE,  // "alma_intentions=breathe"
     ALMA_DIAG_INTENT_DONE,     // "alma_intentions=done"
     ALMA_DIAG_INTENT_TICK,     // "alma_intentions=tick:1..3"
+    ALMA_DIAG_POMODORO_STATUS, // "alma_pomodoro?"
+    ALMA_DIAG_POMODORO_OPEN,   // "alma_pomodoro=open"
+    ALMA_DIAG_POMODORO_CLOSE,  // "alma_pomodoro=close"
 } alma_diag_action_t;
 
 // The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
@@ -104,6 +108,10 @@ typedef struct {
     bool spinner_open;         // the spinner game is on screen now
     const char *intentions_state; // "idle" / "prompting" / "listening" / "breathing" / "done", or NULL = idle
     int intentions_ticks;      // intentions Muse has ticked (0..3)
+    const char *pomodoro_state; // "idle" / "focus" / "break" / "long break", or NULL = idle
+    bool pomodoro_paused;      // the Pomodoro phase is paused
+    int pomodoro_remaining_s;  // seconds left in the Pomodoro phase (0 = idle)
+    int pomodoro_focus_done;   // focus sessions done in this set (0..4)
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

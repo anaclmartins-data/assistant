@@ -48,7 +48,7 @@ Use the official SDK avatar tool, not a hand-written hack:
 6. The custom avatar file lives in `components/muse/avatar/muse_pixel.c` and is gitignored — do not commit it. Commit only the surrounding code and docs, not the token, not the avatar file.
 
 ### Task 2 — Weather outfits (same avatar, accessories only)
-Alma's look must reflect the weather where Ana is (London, Europe/London). Weather comes from Muse / the phone location, not from a sensor on the board.
+Alma's look must reflect the weather where Ana is, wherever that is — never assume a city or timezone. Weather comes from Muse / the phone location, not from a sensor on the board.
 Add these outfit variants on top of the same Alma character — same face, same drop shape, only accessories change:
 - Rain: tiny yellow raincoat and small umbrella, drop point peeking out of the hood
 - Sun: sunglasses and a small straw sun hat tilted to one side, drop point still visible

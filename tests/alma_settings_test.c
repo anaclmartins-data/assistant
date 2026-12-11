@@ -26,7 +26,7 @@ int main(void)
     CHECK(d.volume == 50, "default volume 50");
     CHECK(d.sleep_timeout_s == 120, "default screen sleep 120s (SDK default)");
     CHECK(d.quiet_start == 22 && d.quiet_end == 7, "default quiet hours 22-07");
-    CHECK(d.lat > 51.4f && d.lat < 51.6f && d.lon > -0.13f && d.lon < -0.11f, "default location London");
+    CHECK(d.lat == 0.0f && d.lon == 0.0f, "default manual location unset (no place assumed)");
     CHECK(d.outfit_override == -1, "default outfit automatic");
     CHECK(d.tap_gestures, "default tap gestures on");
     CHECK(d.imu_wake_mg == 350, "default pickup sensitivity 350mg");
@@ -53,8 +53,9 @@ int main(void)
     CHECK(mig.brightness == 80 && mig.volume == 60 && mig.sleep_timeout_s == 300,
           "v1 migration keeps brightness/volume/timeout");
     CHECK(mig.quiet_start == 23 && mig.quiet_end == 6, "v1 migration keeps quiet hours");
-    CHECK(mig.lat > 51.9f && mig.lat < 52.1f && mig.outfit_override == 3,
-          "v1 migration keeps location/outfit");
+    CHECK(mig.outfit_override == 3, "v1 migration keeps outfit");
+    CHECK(mig.loc_mode == ALMA_LOC_MODE_AUTO && mig.lat == 0.0f && mig.lon == 0.0f,
+          "v1 stored lat/lon discarded: auto + unset");
     CHECK(!mig.tap_gestures && mig.imu_wake_mg == 200, "v1 migration keeps taps/sensitivity");
     CHECK(strcmp(mig.pin, "1234") == 0, "v1 migration keeps the PIN");
     CHECK(mig.rituals_on && mig.lullaby_on && mig.wake_start == 6 && mig.wake_end == 10,
@@ -170,7 +171,7 @@ int main(void)
     snprintf(s.pin, sizeof(s.pin), "12");
     alma_settings_sanitise(&s);
     CHECK(s.brightness == 100 && s.volume == 0, "sanitise clamps brightness/volume");
-    CHECK(s.lat > 51.4f && s.lat < 51.6f, "sanitise resets bad lat to London");
+    CHECK(s.lat == 0.0f && s.lon == 0.0f, "sanitise resets bad lat/lon pair to unset");
     CHECK(s.imu_wake_mg == 100, "sanitise clamps sensitivity to 100");
     CHECK(s.wake_start == 6 && s.wake_end == 10, "sanitise resets bad wake window to 06-10");
     CHECK(s.pin[0] == '\0', "sanitise clears a bad PIN");
@@ -252,7 +253,7 @@ int main(void)
     memset(&old5, 0, sizeof(old5));
     old5.brightness = 80; old5.volume = 40; old5.sleep_timeout_s = 60;
     old5.quiet_start = 22; old5.quiet_end = 7;
-    old5.lat = 51.5f; old5.lon = -0.12f;   // London defaults, never hand-set
+    old5.lat = 51.5f; old5.lon = -0.12f;   // pre-v6 fixed defaults, never hand-set
     old5.outfit_override = -1; old5.tap_gestures = true; old5.imu_wake_mg = 350;
     old5.rituals_on = true; old5.lullaby_on = true;
     old5.wake_start = 6; old5.wake_end = 10;
@@ -265,12 +266,13 @@ int main(void)
     CHECK(m5.brightness == 80 && m5.volume == 40, "v5 migration keeps brightness/volume");
     CHECK(m5.pomodoro_focus_min == 50 && m5.pomodoro_break_min == 10
           && m5.pomodoro_long_break_min == 20, "v5 migration keeps Pomodoro lengths");
-    CHECK(m5.loc_mode == ALMA_LOC_MODE_AUTO, "v5 London defaults migrate to auto");
+    CHECK(m5.loc_mode == ALMA_LOC_MODE_AUTO, "v5 untouched defaults migrate to auto");
+    CHECK(m5.lat == 0.0f && m5.lon == 0.0f, "v5 untouched manual fields migrate unset");
     CHECK(m5.loc_at == 0 && m5.loc_city[0] == '\0', "v5 migration detects nothing yet");
-    old5.lat = 37.1028f; old5.lon = -8.673f;   // Lagos, set by hand in the portal
-    CHECK(alma_settings_migrate_v5(&old5, &m5), "v5 hand-set migration succeeds");
-    CHECK(m5.loc_mode == ALMA_LOC_MODE_MANUAL, "v5 hand-set lat/lon migrates to manual");
-    CHECK(m5.lat > 37.1f && m5.lat < 37.11f, "v5 migration keeps hand-set latitude");
+    old5.lat = 37.1028f; old5.lon = -8.673f;   // arbitrary stored coords in the old blob
+    CHECK(alma_settings_migrate_v5(&old5, &m5), "v5 stored-coords migration succeeds");
+    CHECK(m5.loc_mode == ALMA_LOC_MODE_AUTO, "v5 stored lat/lon discarded: mode auto");
+    CHECK(m5.lat == 0.0f && m5.lon == 0.0f, "v5 stored lat/lon do not carry over");
     CHECK(!alma_settings_migrate_v5(NULL, &m5), "v5 migration rejects NULL");
     bad = d; bad.loc_mode = 2;
     CHECK(!alma_settings_validate(&bad, err, sizeof(err)) && strstr(err, "loc_mode"),
@@ -295,6 +297,50 @@ int main(void)
     alma_settings_sanitise(&corrupt);
     CHECK(corrupt.loc_at == 0 && corrupt.loc_city[0] == '\0',
           "sanitise clears corrupt detected location");
+    // No assumed location: manual mode needs coordinates, blank
+    // portal fields are unset, and stored leftovers sanitise away.
+    bad = d; bad.loc_mode = ALMA_LOC_MODE_MANUAL;   // lat/lon unset
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)) && strstr(err, "manual"),
+          "manual mode without coordinates rejected");
+    q = d;
+    CHECK(alma_settings_parse_query("lat=&lon=", &q, err, sizeof(err))
+          && q.lat == 0.0f && q.lon == 0.0f, "blank lat/lon query means unset");
+    q = d; q.lat = 37.1028f; q.lon = -8.673f;
+    CHECK(alma_settings_parse_query("lat=&lon=", &q, err, sizeof(err))
+          && q.lat == 0.0f && q.lon == 0.0f, "blank lat/lon query clears the override");
+    alma_settings_t leftover = d;
+    leftover.loc_mode = ALMA_LOC_MODE_MANUAL;
+    leftover.lat = 37.1028f; leftover.lon = -8.673f;   // deliberately chosen in manual
+    alma_settings_sanitise(&leftover);
+    CHECK(leftover.loc_mode == ALMA_LOC_MODE_MANUAL && leftover.lat > 37.1f,
+          "sanitise keeps a deliberately chosen manual location");
+    leftover = d;
+    leftover.loc_mode = ALMA_LOC_MODE_MANUAL;      // coords unset
+    alma_settings_sanitise(&leftover);
+    CHECK(leftover.loc_mode == ALMA_LOC_MODE_AUTO,
+          "sanitise manual-without-coords falls back to auto");
+    // Older migrations apply the same rule: stored coordinates are
+    // discarded, mode Auto, manual fields unset. (The device
+    // upgrading from v0.2.7 takes the v4 path.)
+    alma_settings_v4_t old4;
+    memset(&old4, 0, sizeof(old4));
+    old4.brightness = 80; old4.volume = 40; old4.sleep_timeout_s = 120;
+    old4.quiet_start = 22; old4.quiet_end = 7;
+    old4.lat = 51.5f; old4.lon = -0.12f;   // untouched pre-v6 defaults
+    old4.outfit_override = -1; old4.tap_gestures = true; old4.imu_wake_mg = 350;
+    old4.rituals_on = true; old4.lullaby_on = true;
+    old4.wake_start = 6; old4.wake_end = 10;
+    old4.spinner_on = true; old4.spinner_sound = true;
+    old4.intentions_on = true; old4.breathing_on = true; old4.journal_on = true;
+    alma_settings_t m4;
+    CHECK(alma_settings_migrate_v4(&old4, &m4), "v4 migration succeeds");
+    CHECK(m4.loc_mode == ALMA_LOC_MODE_AUTO && m4.lat == 0.0f && m4.lon == 0.0f,
+          "v4 untouched defaults migrate auto + unset");
+    old4.lat = 37.1028f; old4.lon = -8.673f;   // arbitrary stored coords in the old blob
+    CHECK(alma_settings_migrate_v4(&old4, &m4), "v4 stored-coords migration succeeds");
+    CHECK(m4.loc_mode == ALMA_LOC_MODE_AUTO && m4.lat == 0.0f && m4.lon == 0.0f,
+          "v4 stored lat/lon discarded: auto + unset");
+    CHECK(alma_settings_validate(&m4, err, sizeof(err)), "v4-migrated settings validate");
 
     // --- JSON never includes the PIN value.
     char json[896];

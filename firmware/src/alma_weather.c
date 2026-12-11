@@ -21,8 +21,9 @@
 #include "freertos/task.h"
 #endif
 
-// Location follows Alma (alma_location.c): manual portal override >
-// IP-detected > London default, and the Open-Meteo timezone follows
+// Location follows Alma (alma_location.c): manual portal override
+// (when set) > IP-detected > no location (fetch skipped), and the
+// Open-Meteo timezone follows
 // the coordinates (timezone=auto). The night outfit window is still
 // quiet hours, which follow the phone-set UTC offset — separate from
 // the weather timezone, unchanged here.
@@ -165,7 +166,13 @@ static void fetch_task(void *arg)
     }
     alma_settings_t st = alma_settings_get();
     float lat = 0, lon = 0;
-    alma_location_effective(&st, &lat, &lon);
+    if (alma_location_effective(&st, &lat, &lon) == ALMA_LOC_NONE) {
+        /* No location is assumed: until Alma detects where she is (or
+         * Ana sets the manual override) there is no weather to fetch
+         * and the outfit stays as it was. */
+        snprintf(s_last, sizeof(s_last), "no location yet, weather skipped");
+        goto out;
+    }
     char url[192];
     alma_location_weather_url(url, sizeof(url), lat, lon);
     esp_http_client_config_t cfg = {
@@ -260,8 +267,12 @@ void alma_weather_init(void)
     alma_settings_t st = alma_settings_get();
     float lat = 0, lon = 0;
     alma_loc_source_t source = alma_location_effective(&st, &lat, &lon);
-    ESP_LOGI(TAG, "ready: Open-Meteo %.4f,%.4f (%s), every 30 min",
-             (double)lat, (double)lon, alma_location_source_name(source));
+    if (source == ALMA_LOC_NONE) {
+        ESP_LOGI(TAG, "ready: no location yet, weather skipped until detected, every 30 min");
+    } else {
+        ESP_LOGI(TAG, "ready: Open-Meteo %.4f,%.4f (%s), every 30 min",
+                 (double)lat, (double)lon, alma_location_source_name(source));
+    }
 }
 
 bool alma_weather_console(const char *line)

@@ -14,8 +14,8 @@ void alma_settings_defaults(alma_settings_t *s)
     s->sleep_timeout_s = 120;
     s->quiet_start = 22;
     s->quiet_end = 7;
-    s->lat = 51.5f;
-    s->lon = -0.12f;
+    s->lat = 0.0f;   // manual override unset: no location assumed
+    s->lon = 0.0f;
     s->outfit_override = -1;
     s->tap_gestures = true;
     s->imu_wake_mg = 350;
@@ -40,6 +40,20 @@ void alma_settings_defaults(alma_settings_t *s)
     s->loc_country[0] = '\0';
 }
 
+/* No location is assumed anywhere: unset manual coordinates are
+ * 0,0, and until Alma detects a location (or Ana sets the override)
+ * the weather fetch is skipped. Pre-v6 blobs stored a fixed default
+ * location in lat/lon; migration discards those values outright
+ * rather than carrying a place Alma has no reason to believe she
+ * is. Ana never set coordinates by hand, so nothing of hers is
+ * lost; every other setting is preserved exactly. */
+static void migrate_manual_location(alma_settings_t *out)
+{
+    out->lat = 0.0f;
+    out->lon = 0.0f;
+    out->loc_mode = ALMA_LOC_MODE_AUTO;
+}
+
 bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *out)
 {
     if (!old || !out) return false;
@@ -55,6 +69,7 @@ bool alma_settings_migrate_v1(const alma_settings_v1_t *old, alma_settings_t *ou
     out->tap_gestures = old->tap_gestures;
     out->imu_wake_mg = old->imu_wake_mg;
     memcpy(out->pin, old->pin, sizeof(out->pin));
+    migrate_manual_location(out);
     alma_settings_sanitise(out);   // a v1 blob predates the ritual rules
     return true;
 }
@@ -78,6 +93,7 @@ bool alma_settings_migrate_v2(const alma_settings_v2_t *old, alma_settings_t *ou
     out->lullaby_on = old->lullaby_on;
     out->wake_start = old->wake_start;
     out->wake_end = old->wake_end;
+    migrate_manual_location(out);
     alma_settings_sanitise(out);   // a v2 blob predates the spinner rules
     return true;
 }
@@ -103,6 +119,7 @@ bool alma_settings_migrate_v3(const alma_settings_v3_t *old, alma_settings_t *ou
     out->wake_end = old->wake_end;
     out->spinner_on = old->spinner_on;
     out->spinner_sound = old->spinner_sound;
+    migrate_manual_location(out);
     alma_settings_sanitise(out);   // a v3 blob predates the intentions rules
     return true;
 }
@@ -131,6 +148,7 @@ bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *ou
     out->intentions_on = old->intentions_on;
     out->breathing_on = old->breathing_on;
     out->journal_on = old->journal_on;
+    migrate_manual_location(out);
     alma_settings_sanitise(out);   // a v4 blob predates the Pomodoro rules
     return true;
 }
@@ -162,10 +180,7 @@ bool alma_settings_migrate_v5(const alma_settings_v5_t *old, alma_settings_t *ou
     out->pomodoro_focus_min = old->pomodoro_focus_min;
     out->pomodoro_break_min = old->pomodoro_break_min;
     out->pomodoro_long_break_min = old->pomodoro_long_break_min;
-    // A lat/lon Ana set by hand (anything but the London defaults)
-    // becomes the Manual override, so auto-detection never silently
-    // replaces a location she chose. The defaults migrate to Auto.
-    if (old->lat != 51.5f || old->lon != -0.12f) out->loc_mode = ALMA_LOC_MODE_MANUAL;
+    migrate_manual_location(out);
     alma_settings_sanitise(out);   // a v5 blob predates the location rules
     return true;
 }
@@ -187,8 +202,8 @@ bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap)
     if (s->quiet_start < 0 || s->quiet_start > 23) { set_err(err, err_cap, "quiet_start must be 0..23"); return false; }
     if (s->quiet_end < 0 || s->quiet_end > 23) { set_err(err, err_cap, "quiet_end must be 0..23"); return false; }
     if (s->quiet_start == s->quiet_end) { set_err(err, err_cap, "quiet_start and quiet_end must differ"); return false; }
-    if (s->lat < -90.0f || s->lat > 90.0f) { set_err(err, err_cap, "lat must be -90..90"); return false; }
-    if (s->lon < -180.0f || s->lon > 180.0f) { set_err(err, err_cap, "lon must be -180..180"); return false; }
+    if (!(s->lat >= -90.0f && s->lat <= 90.0f)) { set_err(err, err_cap, "lat must be -90..90"); return false; }
+    if (!(s->lon >= -180.0f && s->lon <= 180.0f)) { set_err(err, err_cap, "lon must be -180..180"); return false; }
     if (s->outfit_override < -1 || s->outfit_override > 6) { set_err(err, err_cap, "outfit must be -1..6"); return false; }
     if (s->imu_wake_mg < 100 || s->imu_wake_mg > 1000) { set_err(err, err_cap, "imu_wake_mg must be 100..1000"); return false; }
     if (s->wake_start < 0 || s->wake_start > 23) { set_err(err, err_cap, "wake_start must be 0..23"); return false; }
@@ -198,8 +213,12 @@ bool alma_settings_validate(const alma_settings_t *s, char *err, size_t err_cap)
     if (s->pomodoro_break_min < 1 || s->pomodoro_break_min > 30) { set_err(err, err_cap, "pomodoro_break_min must be 1..30"); return false; }
     if (s->pomodoro_long_break_min < 5 || s->pomodoro_long_break_min > 60) { set_err(err, err_cap, "pomodoro_long_break_min must be 5..60"); return false; }
     if (s->loc_mode != ALMA_LOC_MODE_AUTO && s->loc_mode != ALMA_LOC_MODE_MANUAL) { set_err(err, err_cap, "loc_mode must be auto or manual"); return false; }
-    if (s->loc_lat < -90.0f || s->loc_lat > 90.0f) { set_err(err, err_cap, "loc_lat must be -90..90"); return false; }
-    if (s->loc_lon < -180.0f || s->loc_lon > 180.0f) { set_err(err, err_cap, "loc_lon must be -180..180"); return false; }
+    if (s->loc_mode == ALMA_LOC_MODE_MANUAL && s->lat == 0.0f && s->lon == 0.0f) {
+        set_err(err, err_cap, "set latitude/longitude for manual location (or choose auto)");
+        return false;
+    }
+    if (!(s->loc_lat >= -90.0f && s->loc_lat <= 90.0f)) { set_err(err, err_cap, "loc_lat must be -90..90"); return false; }
+    if (!(s->loc_lon >= -180.0f && s->loc_lon <= 180.0f)) { set_err(err, err_cap, "loc_lon must be -180..180"); return false; }
     if (s->loc_at < 0) { set_err(err, err_cap, "loc_at must not be negative"); return false; }
     size_t pin_len = strlen(s->pin);
     if (pin_len != 0 && pin_len != 4) { set_err(err, err_cap, "pin must be empty or exactly 4 digits"); return false; }
@@ -220,8 +239,13 @@ void alma_settings_sanitise(alma_settings_t *s)
     s->quiet_start = clampi(s->quiet_start, 0, 23);
     s->quiet_end = clampi(s->quiet_end, 0, 23);
     if (s->quiet_start == s->quiet_end) { s->quiet_start = 22; s->quiet_end = 7; }
-    if (s->lat < -90.0f || s->lat > 90.0f) s->lat = 51.5f;
-    if (s->lon < -180.0f || s->lon > 180.0f) s->lon = -0.12f;
+    // Manual coordinates are a pair: either both valid or unset
+    // (0,0). An invalid pair sanitises to unset, never to a place.
+    if (!(s->lat >= -90.0f && s->lat <= 90.0f)
+        || !(s->lon >= -180.0f && s->lon <= 180.0f)) {
+        s->lat = 0.0f;
+        s->lon = 0.0f;
+    }
     s->outfit_override = clampi(s->outfit_override, -1, 6);
     s->imu_wake_mg = clampi(s->imu_wake_mg, 100, 1000);
     s->wake_start = clampi(s->wake_start, 0, 23);
@@ -231,10 +255,14 @@ void alma_settings_sanitise(alma_settings_t *s)
     s->pomodoro_break_min = clampi(s->pomodoro_break_min, 1, 30);
     s->pomodoro_long_break_min = clampi(s->pomodoro_long_break_min, 5, 60);
     if (s->loc_mode != ALMA_LOC_MODE_MANUAL) s->loc_mode = ALMA_LOC_MODE_AUTO;
+    // Manual with no coordinates set is not a location: fall back to
+    // Auto (detection) rather than fetch weather for nowhere.
+    if (s->loc_mode == ALMA_LOC_MODE_MANUAL && s->lat == 0.0f && s->lon == 0.0f)
+        s->loc_mode = ALMA_LOC_MODE_AUTO;
     // A detected location outside the valid ranges (or exactly 0,0) is
     // no detection at all: clear it rather than fetch weather for it.
-    if (s->loc_lat < -90.0f || s->loc_lat > 90.0f
-        || s->loc_lon < -180.0f || s->loc_lon > 180.0f
+    if (!(s->loc_lat >= -90.0f && s->loc_lat <= 90.0f)
+        || !(s->loc_lon >= -180.0f && s->loc_lon <= 180.0f)
         || (s->loc_lat == 0.0f && s->loc_lon == 0.0f)) {
         s->loc_lat = 0.0f;
         s->loc_lon = 0.0f;
@@ -355,11 +383,13 @@ bool alma_settings_parse_query(const char *query, alma_settings_t *out, char *er
             if (!parse_int(val, &iv)) { set_err(err, err_cap, "quiet_end must be a number"); return false; }
             next.quiet_end = iv;
         } else if (!strcmp(key, "lat")) {
-            if (!parse_float(val, &fv)) { set_err(err, err_cap, "lat must be a number"); return false; }
-            next.lat = fv;
+            if (!val[0]) next.lat = 0.0f;   // blank = unset
+            else if (!parse_float(val, &fv)) { set_err(err, err_cap, "lat must be a number"); return false; }
+            else next.lat = fv;
         } else if (!strcmp(key, "lon")) {
-            if (!parse_float(val, &fv)) { set_err(err, err_cap, "lon must be a number"); return false; }
-            next.lon = fv;
+            if (!val[0]) next.lon = 0.0f;   // blank = unset
+            else if (!parse_float(val, &fv)) { set_err(err, err_cap, "lon must be a number"); return false; }
+            else next.lon = fv;
         } else if (!strcmp(key, "outfit")) {
             if (!parse_int(val, &iv)) { set_err(err, err_cap, "outfit must be a number"); return false; }
             next.outfit_override = iv;

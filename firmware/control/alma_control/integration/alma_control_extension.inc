@@ -222,7 +222,7 @@ static void alma_register_commands(cJSON *commands)
                 "Alma remote diagnostics: firmware version, uptime, Wi-Fi SSID and "
                 "signal, heap, her four needs, mood, sleeping, growth stage and age, "
                 "current outfit, the weather module's last fetch result and its age, "
-                "her detected/manual/default location, "
+                "her detected/manual location (or that none is known yet), "
                 "battery percentage/millivolts/charging/level, the settings portal "
                 "URL, and the wireless-update state. No parameters. Use this first when "
                 "something about Alma looks wrong on the device.",

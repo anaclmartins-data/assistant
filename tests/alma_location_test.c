@@ -1,6 +1,7 @@
 // Host test for Alma's location (pure logic only, no ESP-IDF):
-// ipwho.is reply parsing, the manual > detected > default fallback
-// chain, weather URL construction, retry policy and the describe line.
+// ipwho.is reply parsing, the manual > detected > no-location
+// fallback chain (no place is ever assumed), weather URL
+// construction, retry policy and the describe line.
 //   gcc -Wall -Wextra -Werror -I firmware/src tests/alma_location_test.c
 //     -o /tmp/alma_location_test && /tmp/alma_location_test
 #define ALMA_SETTINGS_HOST_TEST
@@ -74,19 +75,21 @@ int main(void)
     CHECK(!alma_location_parse(lagos, NULL), "NULL out rejected");
 
     /* Coordinate validity. */
-    CHECK(alma_location_coords_valid(51.5f, -0.12f), "London valid");
+    CHECK(alma_location_coords_valid(51.5f, -0.12f), "ordinary coords valid");
     CHECK(alma_location_coords_valid(-90.0f, 180.0f), "range corners valid");
     CHECK(!alma_location_coords_valid(90.1f, 0.0f), "lat > 90 invalid");
     CHECK(!alma_location_coords_valid(0.0f, -180.1f), "lon < -180 invalid");
     CHECK(!alma_location_coords_valid(0.0f, 0.0f), "0,0 invalid");
 
-    /* Fallback chain: default -> detected -> manual wins. */
+    /* Fallback chain: no location -> detected -> manual wins. No
+     * place is assumed before a detection or an override. */
     alma_settings_t s;
     alma_settings_defaults(&s);
-    float lat = 0, lon = 0;
-    CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_DEFAULT
-          && near(lat, 51.5f) && near(lon, -0.12f),
-          "nothing detected: London default");
+    float lat = 1, lon = 1;
+    CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_NONE
+          && lat == 0.0f && lon == 0.0f,
+          "nothing detected, no override: no location");
+    CHECK(s.lat == 0.0f && s.lon == 0.0f, "manual fields default unset");
     s.loc_lat = 37.1028f; s.loc_lon = -8.673f; s.loc_at = 1797000000;
     snprintf(s.loc_city, sizeof(s.loc_city), "Lagos");
     snprintf(s.loc_country, sizeof(s.loc_country), "Portugal");
@@ -105,17 +108,29 @@ int main(void)
     s.loc_at = 0;
     CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_AUTO,
           "detected with loc_at 0 but city set still counts");
-    /* Corrupt detected coords fall back to default, never fetch them. */
+    /* Corrupt detected coords mean no location, never fetch them. */
     s.loc_lat = 999.0f; s.loc_city[0] = '\0'; s.loc_at = 1797000000;
-    CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_DEFAULT,
-          "corrupt detected coords fall back to default");
-    CHECK(alma_location_effective(NULL, &lat, &lon) == ALMA_LOC_DEFAULT
-          && near(lat, 51.5f), "NULL settings give the default");
+    CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_NONE,
+          "corrupt detected coords give no location");
+    CHECK(alma_location_effective(NULL, &lat, &lon) == ALMA_LOC_NONE
+          && lat == 0.0f && lon == 0.0f, "NULL settings give no location");
+    /* Manual mode with unset coordinates is no location either, and
+     * does not fall back to the detected cache Ana switched away
+     * from. */
+    alma_settings_defaults(&s);
+    s.loc_lat = 37.1028f; s.loc_lon = -8.673f; s.loc_at = 1797000000;
+    snprintf(s.loc_city, sizeof(s.loc_city), "Lagos");
+    s.loc_mode = ALMA_LOC_MODE_MANUAL;   // lat/lon still unset (0,0)
+    CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_NONE,
+          "manual mode, unset coords: no location");
+    s.lat = 999.0f; s.lon = -3.7038f;    // corrupt manual pair
+    CHECK(alma_location_effective(&s, &lat, &lon) == ALMA_LOC_NONE,
+          "manual mode, corrupt coords: no location");
 
     /* Source names. */
     CHECK(!strcmp(alma_location_source_name(ALMA_LOC_MANUAL), "manual"), "source manual");
     CHECK(!strcmp(alma_location_source_name(ALMA_LOC_AUTO), "auto"), "source auto");
-    CHECK(!strcmp(alma_location_source_name(ALMA_LOC_DEFAULT), "default"), "source default");
+    CHECK(!strcmp(alma_location_source_name(ALMA_LOC_NONE), "none"), "source none");
 
     /* Weather URL carries the coords and follows the location's timezone. */
     char url[256];
@@ -123,7 +138,7 @@ int main(void)
     CHECK(strstr(url, "latitude=37.1028") != NULL, "URL has latitude");
     CHECK(strstr(url, "longitude=-8.6730") != NULL, "URL has longitude");
     CHECK(strstr(url, "timezone=auto") != NULL, "URL timezone follows location");
-    CHECK(strstr(url, "Europe") == NULL, "URL no longer hardcodes London time");
+    CHECK(strstr(url, "Europe") == NULL, "URL hardcodes no timezone");
 
     /* Retry policy: success/429 back off 6 h, other failures 1 h. */
     CHECK(alma_location_next_delay_s(true, 200) == 6 * 3600, "success: next in 6h");
@@ -135,7 +150,11 @@ int main(void)
     char buf[192];
     alma_settings_defaults(&s);
     alma_location_describe(&s, 1797000000, buf, sizeof(buf));
-    CHECK(strstr(buf, "default, not detected yet") != NULL, "describe default");
+    CHECK(!strcmp(buf, "location not detected yet"), "describe not detected yet");
+    s.loc_mode = ALMA_LOC_MODE_MANUAL;   // override chosen, coords unset
+    alma_location_describe(&s, 1797000000, buf, sizeof(buf));
+    CHECK(!strcmp(buf, "manual location not set"), "describe manual unset");
+    s.loc_mode = ALMA_LOC_MODE_AUTO;
     s.loc_lat = 37.1028f; s.loc_lon = -8.673f; s.loc_at = 1797000000 - 7200;
     snprintf(s.loc_city, sizeof(s.loc_city), "Lagos");
     snprintf(s.loc_country, sizeof(s.loc_country), "Portugal");
@@ -146,6 +165,7 @@ int main(void)
     CHECK(strstr(buf, "detected") == NULL && strstr(buf, "(auto)") != NULL,
           "describe omits age when clock unset");
     s.loc_mode = ALMA_LOC_MODE_MANUAL;
+    s.lat = 37.1028f; s.lon = -8.673f;
     alma_location_describe(&s, 1797000000, buf, sizeof(buf));
     CHECK(strstr(buf, "(manual)") != NULL, "describe manual");
 

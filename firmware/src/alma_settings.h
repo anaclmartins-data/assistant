@@ -7,7 +7,7 @@
 // the SDK's BLE setup flow (muse_ble.c) and the phone app's expectations.
 // The portal reuses what already exists: Wi-Fi (already connected), the
 // ESP-IDF HTTP server (a standard IDF component, no SDK changes), and NVS.
-// It is reachable only on Ana's home Wi-Fi (LAN-only, no port forwarding,
+// It is reachable only on the Wi-Fi Alma is plugged into (LAN-only, no port forwarding,
 // no cloud), with an optional 4-digit PIN. BLE provisioning is untouched.
 //
 // What is stored here (NVS namespace "alma", key "settings", versioned
@@ -20,8 +20,10 @@
 //     Settings is clobbered.
 //   quiet_start / quiet_end (hours 0..23, defaults 22 / 7) — the pet's
 //     quiet hours, previously hardcoded in alma_pet.c.
-//   lat / lon (defaults 51.5 / -0.12, London) — the weather fetch location,
-//     previously hardcoded in alma_weather.c.
+//   lat / lon (default unset: 0,0) — the manual weather-location
+//     override. No location is assumed anywhere: until Alma detects
+//     one (alma_location.c) or Ana sets these, there is no weather
+//     location at all and the weather fetch is skipped.
 //   outfit_override -1 = automatic (weather), 0..6 = forced outfit.
 //   tap_gestures on/off (default on) — the 1-tap pet / 2-tap feed /
 //     3-tap sleep gestures on Alma's face. Off leaves the Feed/Sleep
@@ -60,9 +62,10 @@
 //     from the Wi-Fi network's public IP and the weather follows her;
 //     the detected coordinates/city/country/time persist here across
 //     reboot. Manual: the lat/lon fields above are the override and
-//     win until the mode is set back to Auto. A v5 blob whose lat/lon
-//     differ from the London defaults migrates to Manual, so a
-//     location Ana set by hand is never silently overridden.
+//     win until the mode is set back to Auto. A pre-v6 blob's stored
+//     lat/lon are discarded on migration (that era assumed a fixed
+//     location; Ana never set coordinates by hand): mode Auto,
+//     manual fields unset, nothing detected yet.
 //
 // The pure part (defaults, validation, query-string parsing, JSON, v1..v5
 // migration) is host-tested; the NVS load/save/apply part is ESP-only.
@@ -134,8 +137,8 @@ typedef struct {
     int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
     int quiet_start;      // 0..23, default 22
     int quiet_end;        // 0..23, default 7
-    float lat;            // -90..90, default 51.5 (London)
-    float lon;            // -180..180, default -0.12
+    float lat;            // -90..90 manual override, 0 with lon = unset
+    float lon;            // -180..180 manual override, 0 with lat = unset
     int outfit_override;  // -1 = automatic, 0..6 = forced outfit
     bool tap_gestures;    // default true
     int imu_wake_mg;      // 100..1000, default 350
@@ -157,8 +160,8 @@ typedef struct {
     int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
     int quiet_start;      // 0..23, default 22
     int quiet_end;        // 0..23, default 7
-    float lat;            // -90..90, default 51.5 (London)
-    float lon;            // -180..180, default -0.12
+    float lat;            // -90..90 manual override, 0 with lon = unset
+    float lon;            // -180..180 manual override, 0 with lat = unset
     int outfit_override;  // -1 = automatic, 0..6 = forced outfit
     bool tap_gestures;    // default true
     int imu_wake_mg;      // 100..1000, default 350
@@ -187,8 +190,8 @@ typedef struct {
     int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
     int quiet_start;      // 0..23, default 22
     int quiet_end;        // 0..23, default 7
-    float lat;            // -90..90, default 51.5 (London) — manual override
-    float lon;            // -180..180, default -0.12 — manual override
+    float lat;            // -90..90 manual override, 0 with lon = unset
+    float lon;            // -180..180 manual override, 0 with lat = unset
     int outfit_override;  // -1 = automatic, 0..6 = forced outfit
     bool tap_gestures;    // default true
     int imu_wake_mg;      // 100..1000, default 350
@@ -227,9 +230,11 @@ bool alma_settings_migrate_v3(const alma_settings_v3_t *old, alma_settings_t *ou
 // Pomodoro lengths take their defaults. Returns false when old is NULL.
 bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *out);
 // Upgrade a stored v5 blob to v6: v5 fields are kept as-is, the
-// location fields take their defaults (Auto, nothing detected) —
-// except that a hand-set lat/lon (differing from the London defaults)
-// migrates to Manual, preserving Ana's choice. False when old is NULL.
+// location fields take their defaults (Auto, nothing detected) and
+// the stored lat/lon are discarded (pre-v6 firmware assumed a fixed
+// location; no place is assumed now). The same rule applies in the
+// v1..v4 migrations. Every other value is preserved. False when old
+// is NULL.
 bool alma_settings_migrate_v5(const alma_settings_v5_t *old, alma_settings_t *out);
 
 void alma_settings_defaults(alma_settings_t *s);

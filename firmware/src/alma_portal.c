@@ -72,8 +72,8 @@ static const char PAGE[] =
     "<option value=auto%s>Automatic (follow Alma)</option>"
     "<option value=manual%s>Manual (latitude/longitude below)</option></select></label>"
     "<p class=small>Detected location: %s</p>"
-    "<label>Manual latitude (-90 to 90)<input name=lat type=text value=%.4f></label>"
-    "<label>Manual longitude (-180 to 180)<input name=lon type=text value=%.4f></label>"
+    "<label>Manual latitude (-90 to 90, blank = unset)<input name=lat type=text value=%s></label>"
+    "<label>Manual longitude (-180 to 180, blank = unset)<input name=lon type=text value=%s></label>"
     "<label>Outfit<select name=outfit>"
     "<option value=-1%s>Automatic (weather)</option>"
     "<option value=0%s>None</option><option value=1%s>Rain</option><option value=2%s>Sun</option>"
@@ -115,7 +115,7 @@ static const char PAGE[] =
     "<button type=submit name=action value=breathe>Start the 2-minute breathing</button></form>"
     "<p class=small>Tip: hold Alma's face for a second to open the fidget spinner. "
     "Start a Pomodoro from the Pomodoro row on Alma's Settings menu.</p>"
-    "<p class=small>Only reachable on your home Wi-Fi. %s</p>"
+    "<p class=small>Only reachable on the Wi-Fi Alma is plugged into. %s</p>"
     "</body></html>";
 
 static esp_err_t get_root(httpd_req_t *req)
@@ -145,6 +145,14 @@ static esp_err_t get_root(httpd_req_t *req)
     }
     char detected[160];
     alma_location_status(detected, sizeof(detected));
+    /* Manual coordinates render blank when unset (0,0): no place is
+     * prefilled or assumed. A set pair renders both numbers, even a
+     * legitimate 0 on one axis. */
+    char lat_s[24] = "", lon_s[24] = "";
+    if (s.lat != 0.0f || s.lon != 0.0f) {
+        snprintf(lat_s, sizeof(lat_s), "%.4f", (double)s.lat);
+        snprintf(lon_s, sizeof(lon_s), "%.4f", (double)s.lon);
+    }
     const char *sel = " selected";
     const char *no = "";
     char url[64];
@@ -156,7 +164,7 @@ static esp_err_t get_root(httpd_req_t *req)
                      s.quiet_start, s.quiet_end,
                      s.loc_mode == ALMA_LOC_MODE_MANUAL ? no : sel,
                      s.loc_mode == ALMA_LOC_MODE_MANUAL ? sel : no,
-                     detected, (double)s.lat, (double)s.lon,
+                     detected, lat_s, lon_s,
                      s.outfit_override == -1 ? sel : no, s.outfit_override == 0 ? sel : no,
                      s.outfit_override == 1 ? sel : no, s.outfit_override == 2 ? sel : no,
                      s.outfit_override == 3 ? sel : no, s.outfit_override == 4 ? sel : no,

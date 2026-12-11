@@ -2,7 +2,9 @@
 // dress accordingly" (2026-12-11), automatic: Alma works out her
 // approximate location from the Wi-Fi network she is plugged into, via
 // the public IP address of that network, and the weather fetch
-// (alma_weather.c) uses those coordinates instead of fixed London ones.
+// (alma_weather.c) uses those coordinates. No location is assumed
+// anywhere: before a detection succeeds and with no manual override
+// set, Alma has no location and the weather fetch is skipped.
 //
 // Service: https://ipwho.is/ — free, HTTPS, no API key, no account
 // (verified 2026-12-11; free endpoint allows 1,000 requests/day per
@@ -17,8 +19,9 @@
 // In Manual mode (portal) automatic lookups do not run at all.
 //
 // Fallback chain for the weather coordinates:
-//   Manual (portal lat/lon) > IP-detected (persisted in settings v6,
-//   survives reboot) > London default (the settings lat/lon defaults).
+//   Manual override (portal lat/lon, when set) > IP-detected
+//   (persisted in settings v6, survives reboot) > no location
+//   (weather fetch skipped, outfit unchanged by weather).
 // The Open-Meteo timezone follows the coordinates (timezone=auto).
 // Quiet hours are separate: they already follow the phone-set UTC
 // offset (muse_clock_local), unchanged by this module.
@@ -36,7 +39,7 @@
 typedef enum {
     ALMA_LOC_MANUAL,   // portal override (settings lat/lon, mode Manual)
     ALMA_LOC_AUTO,     // IP-detected (settings loc_*, persisted)
-    ALMA_LOC_DEFAULT,  // nothing detected yet: settings lat/lon (London)
+    ALMA_LOC_NONE,     // no location: nothing detected, no override set
 } alma_loc_source_t;
 
 // One parsed geolocation reply.
@@ -60,7 +63,7 @@ bool alma_location_coords_valid(float lat, float lon);
 // pointers are non-NULL) and returns their source.
 alma_loc_source_t alma_location_effective(const alma_settings_t *s, float *lat, float *lon);
 
-// "manual" / "auto" / "default".
+// "manual" / "auto" / "none".
 const char *alma_location_source_name(alma_loc_source_t source);
 
 // Open-Meteo forecast URL for these coordinates, timezone following the
@@ -73,7 +76,7 @@ int alma_location_next_delay_s(bool success, int http_status);
 
 // One human-readable line for the portal, alma.status and the console,
 // e.g. "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)",
-// "51.50,-0.12 (manual)", "51.50,-0.12 (default, not detected yet)".
+// "37.10,-8.67 (manual)", "location not detected yet".
 // now_epoch is seconds since the epoch, or 0 when the clock is unset
 // (the age is then omitted rather than guessed).
 void alma_location_describe(const alma_settings_t *s, int64_t now_epoch,

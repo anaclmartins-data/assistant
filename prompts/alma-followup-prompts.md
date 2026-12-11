@@ -43,7 +43,7 @@ Only start this after Prompt A works on the device.
 Make Alma proactive, not just reactive. She should come to Ana, gently, instead of only answering when asked.
 
 ### Morning briefing
-- When Alma wakes up in the morning, she greets Ana and gives a short briefing: today's weather in London, what's on Ana's calendar today, and anything Ana needs to remember.
+- When Alma wakes up in the morning, she greets Ana and gives a short briefing: today's weather where Ana is, what's on Ana's calendar today, and anything Ana needs to remember.
 - Weather and calendar come from Muse / Ana's connected apps, not from a new sensor or a paid service.
 
 ### Gentle need alerts

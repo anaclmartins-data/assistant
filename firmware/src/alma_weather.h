@@ -1,7 +1,8 @@
 // Alma weather -> outfit. Free Open-Meteo API, no key, no account, no paid
 // service. Location follows Alma (alma_location.c): manual portal
-// override > IP-detected from the Wi-Fi network > London default, with
-// the Open-Meteo timezone following the coordinates (timezone=auto).
+// override (when set) > IP-detected from the Wi-Fi network > no
+// location (fetch skipped, outfit unchanged by weather), with the
+// Open-Meteo timezone following the coordinates (timezone=auto).
 // The fetch URL is built from the effective coordinates at fetch time.
 // Fetched every 30 minutes when Wi-Fi is up. Any failure keeps the previous
 // outfit; nothing here ever blocks voice. Mapping (first match wins):

@@ -184,11 +184,19 @@ alma_loc_source_t alma_location_effective(const alma_settings_t *s, float *lat, 
     alma_settings_defaults(&d);
     if (!s) s = &d;
     alma_loc_source_t source;
-    float la, lo;
+    float la = 0.0f, lo = 0.0f;
     if (s->loc_mode == ALMA_LOC_MODE_MANUAL) {
-        source = ALMA_LOC_MANUAL;
-        la = s->lat;
-        lo = s->lon;
+        /* Manual mode is Ana's explicit choice: only her coordinates
+         * count, and unset/invalid ones mean no location at all —
+         * never a guessed place, and never the detected cache she
+         * switched away from. */
+        if (alma_location_coords_valid(s->lat, s->lon)) {
+            source = ALMA_LOC_MANUAL;
+            la = s->lat;
+            lo = s->lon;
+        } else {
+            source = ALMA_LOC_NONE;
+        }
     } else if (alma_location_coords_valid(s->loc_lat, s->loc_lon)
                && (s->loc_at > 0 || s->loc_city[0] != '\0')) {
         /* A detected location is on file. loc_at can be 0 when the
@@ -198,9 +206,10 @@ alma_loc_source_t alma_location_effective(const alma_settings_t *s, float *lat, 
         la = s->loc_lat;
         lo = s->loc_lon;
     } else {
-        source = ALMA_LOC_DEFAULT;
-        la = s->lat;
-        lo = s->lon;
+        /* Nothing detected yet and no override: no location. The
+         * weather fetch is skipped rather than dressed for a place
+         * Alma has no reason to believe she is. */
+        source = ALMA_LOC_NONE;
     }
     if (lat) *lat = la;
     if (lon) *lon = lo;
@@ -212,7 +221,7 @@ const char *alma_location_source_name(alma_loc_source_t source)
     switch (source) {
     case ALMA_LOC_MANUAL: return "manual";
     case ALMA_LOC_AUTO: return "auto";
-    default: return "default";
+    default: return "none";
     }
 }
 
@@ -245,9 +254,11 @@ void alma_location_describe(const alma_settings_t *s, int64_t now_epoch,
         snprintf(buf, cap, "%.2f,%.2f (manual)", (double)lat, (double)lon);
         return;
     }
-    if (source == ALMA_LOC_DEFAULT) {
-        snprintf(buf, cap, "%.2f,%.2f (default, not detected yet)",
-                 (double)lat, (double)lon);
+    if (source == ALMA_LOC_NONE) {
+        snprintf(buf, cap, "%s",
+                 s->loc_mode == ALMA_LOC_MODE_MANUAL
+                     ? "manual location not set"
+                     : "location not detected yet");
         return;
     }
     /* Auto: name the place when the lookup gave one, plus the age when

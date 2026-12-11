@@ -163,7 +163,7 @@ key `pet` in the same namespace, untouched):
 | Volume | 0–100 | 50 |
 | Screen sleep timeout | 10–3600 s | 120 s (SDK default) |
 | Quiet hours start / end | 0–23, start ≠ end | 22 / 7 |
-| Weather latitude / longitude | −90…90 / −180…180 | 51.5 / −0.12 (London) |
+| Weather location | Automatic (detected from the Wi-Fi network) or Manual latitude / longitude −90…90 / −180…180 | Automatic; manual fields unset (blank) — no location is assumed |
 | Outfit override | auto, or 0–6 | auto |
 | Tap gestures (1 pet / 2 feed / 3 sleep) | on / off | on |
 | Pickup (IMU wake) sensitivity | 100–1000 mg | 350 mg |
@@ -174,10 +174,12 @@ settings: changing them calls the SDK's setters, and on first boot Alma
 seeds them from the SDK's current values, so existing Settings are not
 clobbered by the upgrade. Quiet hours now come from settings (the pet
 previously hard-coded 22/7). The weather fetch URL is built from the
-stored latitude/longitude at fetch time; **the timezone stays
-Europe/London** — a latitude/longitude outside the UK would fetch the
-right temperatures but label the night window in London time. That is a
-known limitation, not a bug to fix silently later.
+effective latitude/longitude at fetch time (manual override when set,
+else the location Alma detects from the Wi-Fi network's public IP —
+see `docs/ALMA.md`; before any detection and with no override there is
+no location and the fetch is skipped), and the Open-Meteo timezone
+follows those coordinates (`timezone=auto`). Quiet hours are separate:
+they follow the phone-set UTC offset.
 
 An outfit override applies at once: picking an outfit sets it
 immediately, and switching back to auto triggers a weather refresh.

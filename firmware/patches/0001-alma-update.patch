@@ -77,10 +77,36 @@ index 4fe79ec..65612d7 100644
      /* What "charged" is for Display > Sleep when charged
       * (muse_charged.h): MUSE_CHARGED_DONE where read_power fills charge_done
 diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
-index b5a9d44..a5db0db 100644
+index b5a9d44..3eb799f 100644
 --- a/esp32/components/muse/muse_settings_ui.c
 +++ b/esp32/components/muse/muse_settings_ui.c
-@@ -2414,6 +2414,33 @@ static void build_pass_lock_page(lv_obj_t *tile)
+@@ -244,6 +244,7 @@ static lv_obj_t *s_weather, *s_weatherxm;
+ static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *s_avatar_refresh;
+ #endif
+ static lv_obj_t *s_talk, *s_aboutp, *s_dev, *s_tests, *s_vib;
++static lv_obj_t *s_outfitp;   /* Alma: outfit picker page (built below) */
+ static lv_obj_t *s_passp, *s_pass_lockp;                   /* Passcode and its Lock */
+ static lv_obj_t *s_facep;                                   /* Watch face */
+ static lv_obj_t *s_about_reset;
+@@ -944,7 +945,7 @@ static void drop(lv_obj_t *p)
+     forget_controls(p);   /* the bench's named controls never point into a freed page */
+     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
+                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
+-                                 &s_facep, &s_proxy,
++                                 &s_facep, &s_proxy, &s_outfitp,   /* Alma: outfit picker */
+ #if CONFIG_MUSE_UI_THEME
+                                  &s_appearance,
+ #endif
+@@ -971,7 +972,7 @@ static void drop_all_but(lv_obj_t *keep)
+ {
+     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
+                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
+-                                 &s_facep, &s_proxy,
++                                 &s_facep, &s_proxy, &s_outfitp,   /* Alma: outfit picker */
+ #if CONFIG_MUSE_UI_THEME
+                                  &s_appearance,
+ #endif
+@@ -2414,6 +2415,84 @@ static void build_pass_lock_page(lv_obj_t *tile)
  /* ---------- About ---------- */
  
  static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
@@ -111,10 +137,61 @@ index b5a9d44..a5db0db 100644
 +    alma_pomodoro_open_ui();
 +    muse_ui_show_face();
 +}
++/* Alma: fidget spinner game (main/alma_spinner.c). The home-menu row
++ * opens the game on the face (the long-press entry still works too);
++ * the row's value shows the best spin. Opening is a no-op while the
++ * game is already open, while she sleeps, or over the Pomodoro
++ * panel — alma_spinner_open_ui() guards all three. */
++extern bool alma_spinner_open_ui(void);
++extern uint32_t alma_spinner_best_rpm(void);
++static lv_obj_t *s_home_spinner;
++static void on_spinner(lv_event_t *e)
++{
++    (void)e;
++    alma_spinner_open_ui();
++    muse_ui_show_face();
++}
++/* Alma: outfit picker (main/alma_outfit.c). The home-menu row shows
++ * the current choice and opens this list; tapping an entry applies
++ * it at once and marks it. A manual pick sticks (persisted in
++ * settings) until Auto hands her back to the weather. */
++extern int alma_outfit_choice(void);
++extern bool alma_outfit_choose(int choice);
++extern const char *alma_outfit_choice_name(int choice);
++extern void alma_outfit_menu_value(int choice, int current, char *buf, size_t cap);
++extern int alma_outfit_current(void);
++static lv_obj_t *s_home_outfit;
++static lv_obj_t *s_outfit_vals[8];   /* Auto, then outfits 0..6 */
++static void tick_outfit(void)
++{
++    int choice = alma_outfit_choice();
++    for (int i = 0; i < 8; i++) {
++        if (s_outfit_vals[i]) {
++            set_text(s_outfit_vals[i], i - 1 == choice ? LV_SYMBOL_OK : "");
++        }
++    }
++}
++static void on_outfit_pick(lv_event_t *e)
++{
++    alma_outfit_choose((int)(intptr_t)lv_event_get_user_data(e));
++    tick_outfit();   /* move the tick now, not at the next tick */
++}
++static void build_outfit_page(lv_obj_t *tile)
++{
++    lv_obj_t *list;
++    s_outfitp = page(tile, "Outfit", true, &list);
++    for (int i = 0; i < 8; i++) {
++        int choice = i - 1;   /* -1 Auto, then outfits 0..6 */
++        row(list, NULL, alma_outfit_choice_name(choice), &s_outfit_vals[i],
++            on_outfit_pick, (void *)(intptr_t)choice);
++    }
++    note(list, "Auto follows the weather. A picked outfit stays until you choose Auto again.");
++    tick_outfit();
++}
  static const char *about_hint(void)
  {
      return muse_settings_developer() ? "Muse Gadgets. Developer mode is on." : "Muse Gadgets. Tap FW five times for developer mode.";
-@@ -2431,6 +2458,8 @@ static void build_about_page(lv_obj_t *tile)
+@@ -2431,6 +2510,8 @@ static void build_about_page(lv_obj_t *tile)
      lv_obj_add_event_cb(lv_obj_get_parent(s_about_fw), on_about_fw, LV_EVENT_CLICKED, NULL);
      s_about_id = info_row(list, "ID");
      s_about_reset = info_row(list, "Last reset");
@@ -123,7 +200,7 @@ index b5a9d44..a5db0db 100644
      s_about_note = note(list, about_hint());
      s_fw_taps = 0;
  }
-@@ -2443,6 +2472,11 @@ static void tick_about(void)
+@@ -2443,6 +2524,11 @@ static void tick_about(void)
      muse_ble_status(&b);
      set_text(s_about_id, b.name);
      set_text(s_about_reset, muse_settings_ui_last_reset());
@@ -135,29 +212,40 @@ index b5a9d44..a5db0db 100644
      /* The tap counter goes back to the hint once the taps stop. */
      if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
          s_fw_taps = 0;
-@@ -3502,8 +3536,9 @@ static void on_apps_sw(lv_event_t *e)
+@@ -3459,6 +3545,7 @@ static const page_t FACE = { &s_facep, build_face_page, NULL };
+ static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
+ static const page_t TALK = { &s_talk, build_talk_page, NULL };
+ static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
++static const page_t OUTFIT = { &s_outfitp, build_outfit_page, NULL };   /* Alma */
+ #if CONFIG_MUSE_BOARD_WXM_WG1200
+ static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
+ static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
+@@ -3502,8 +3589,9 @@ static void on_apps_sw(lv_event_t *e)
  #endif
  
  /* The rows in this order, each left out when the board lacks it:
 - * Live call, Sound, Display, Talk, Battery, Bluetooth, Wi-Fi, Muse, About,
 - * Power off, Developer. Sound is left out with no speaker and no mic
-+ * Live call, Pomodoro (Alma), Sound, Display, Talk, Battery, Bluetooth,
-+ * Wi-Fi, Muse, About, Power off, Developer. Sound is left out with no
-+ * speaker and no mic
++ * Live call, Pomodoro / Spinner / Outfit (Alma), Sound, Display, Talk,
++ * Battery, Bluetooth, Wi-Fi, Muse, About, Power off, Developer. Sound
++ * is left out with no speaker and no mic
   * (screen_only(): the brightness is on Display); with CONFIG_MUSE_APP_VIEW,
   * Run apps and Apps follow Muse. */
  static void build_home(lv_obj_t *tile)
-@@ -3519,6 +3554,9 @@ static void build_home(lv_obj_t *tile)
+@@ -3519,6 +3607,12 @@ static void build_home(lv_obj_t *tile)
          icon_row(list, MUSE_ICON_CALL, "Live call", &s_home_call, on_call, NULL);
      }
  #endif
-+    /* Alma: the Pomodoro timer — a feature, not a setting, so it sits
-+     * near the top. Tapping it opens the timer on the face. */
++    /* Alma: her own rows together, near the top — features, not
++     * settings. Pomodoro and Spinner open on the face; Outfit opens
++     * its picker list. */
 +    row(list, LV_SYMBOL_REFRESH, "Pomodoro", &s_home_pomodoro, on_pomodoro, NULL);
++    row(list, LV_SYMBOL_LOOP, "Spinner", &s_home_spinner, on_spinner, NULL);
++    row(list, LV_SYMBOL_IMAGE, "Outfit", &s_home_outfit, on_nav, (void *)&OUTFIT);
      s_home_sound = NULL;
      if (!screen_only()) {
          icon_row(list, MUSE_ICON_VOLUME_UP, "Sound", &s_home_sound, on_nav, (void *)&SOUND);
-@@ -3683,7 +3721,14 @@ static void tick_home(void)
+@@ -3683,7 +3777,29 @@ static void tick_home(void)
          }
      }
  #endif
@@ -170,9 +258,33 @@ index b5a9d44..a5db0db 100644
 +        alma_pomodoro_menu_value(pbuf, sizeof(pbuf));
 +        set_text(s_home_pomodoro, pbuf);
 +    }
++    /* Alma: best spin on the Spinner row, current choice on Outfit. */
++    if (s_home_spinner) {
++        char sbuf[24] = "";
++        uint32_t best = alma_spinner_best_rpm();
++        if (best) {
++            snprintf(sbuf, sizeof(sbuf), "best %u RPM", (unsigned)best);
++        }
++        set_text(s_home_spinner, sbuf);
++    }
++    if (s_home_outfit) {
++        char obuf[24];
++        alma_outfit_menu_value(alma_outfit_choice(), alma_outfit_current(),
++                               obuf, sizeof(obuf));
++        set_text(s_home_outfit, obuf);
++    }
      if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
          set_text(s_about, w.ip);
      } else {
+@@ -3820,6 +3936,8 @@ void muse_settings_ui_tick(bool visible)
+         tick_battery();
+     } else if (s_current == s_talk) {
+         tick_talk();
++    } else if (s_current == s_outfitp) {
++        tick_outfit();   /* Alma: keep the tick on the current choice */
+     } else if (s_current == s_aboutp) {
+         tick_about();
+     } else if (s_current == s_dev) {
 diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
 index d3050f3..ec98c49 100644
 --- a/esp32/components/muse/muse_ui.c
@@ -208,10 +320,10 @@ index d3050f3..ec98c49 100644
  
  
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..4e8089d 100644
+index 8ea7608..7a7e324 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,21 @@ set(GADGET_SRCS
+@@ -38,6 +38,22 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -230,10 +342,11 @@ index 8ea7608..4e8089d 100644
 +    "alma_spinner.c"
 +    "alma_intentions.c"
 +    "alma_pomodoro.c"
++    "alma_outfit.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
-@@ -72,6 +87,7 @@ set(GADGET_REQUIRES
+@@ -72,6 +88,7 @@ set(GADGET_REQUIRES
      esp_event
      esp_netif
      esp_http_client
@@ -241,7 +354,7 @@ index 8ea7608..4e8089d 100644
      app_update
      bootloader_support   # otadata entries (commit_pending_image)
      esp_app_format
-@@ -221,6 +237,11 @@ idf_component_register(
+@@ -221,6 +238,11 @@ idf_component_register(
      REQUIRES ${GADGET_REQUIRES}
  )
  

@@ -28,4 +28,4 @@ bool alma_pet_quiet_hours(void);         // 22:00-07:00 by the phone-synced cloc
 const char *alma_stage_name(int stage);
 const char *alma_mood_name(alma_mood_t m);
 const char *alma_need_name(alma_need_t n);
-bool alma_pet_console(const char *line); // >alma_pet? | =feed|pet|sleep|wake|set:H,P,E,L|ff:MIN|outfit:N
+bool alma_pet_console(const char *line); // >alma_pet? | =feed|pet|sleep|wake|set:H,P,E,L|ff:MIN|outfit:N|outfit:auto

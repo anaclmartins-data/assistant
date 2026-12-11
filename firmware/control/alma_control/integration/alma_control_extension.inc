@@ -162,7 +162,7 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_PET_PET: return "alma_pet=pet";
     case ALMA_DIAG_PET_SLEEP: return "alma_pet=sleep";
     case ALMA_DIAG_PET_WAKE: return "alma_pet=wake";
-    case ALMA_DIAG_PET_OUTFIT: return "alma_pet=outfit:N";
+    case ALMA_DIAG_PET_OUTFIT: return "alma_pet=outfit:N|auto";
     case ALMA_DIAG_WEATHER_STATUS: return "alma_weather?";
     case ALMA_DIAG_WEATHER_REFRESH: return "alma_weather=refresh";
     case ALMA_DIAG_UPDATE_STATUS: return "alma_update?";

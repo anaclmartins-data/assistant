@@ -30,6 +30,15 @@ Why it does not clash with the care gestures:
 - The game can also be opened remotely: `alma_spinner=open` on the
   console (`alma.console`), and the portal footer carries the tip:
   "hold Alma's face for a second to open the fidget spinner".
+- **Settings menu row (2026-12-11, on `main`, unreleased):** a
+  "Spinner" row sits with Alma's other rows (Pomodoro, Spinner,
+  Outfit) on the SDK settings home menu; its value shows the best
+  spin ("best 412 RPM", blank before any qualifying spin). Tapping
+  it opens the game on the face. The long-press entry is unchanged.
+  Opening is a no-op while the game is already open, while she is
+  asleep, while the game is off in the portal, or while the Pomodoro
+  panel owns the face (`alma_spinner_open_ui()` guards all four, so
+  the menu, console and long-press entries behave the same).
 
 **Exit:** the X button on the panel, the Sleep button (which closes the
 game first, then the goodnight ritual), console `alma_spinner=close`,
@@ -136,6 +145,9 @@ applied once the panel exists.
 - Whether the panel's transparent area correctly leaves the mic/status
   area and the care row usable.
 - The 60 s idle exit and the sleep-closes-game path on the device.
+- The Settings menu Spinner row: present between Pomodoro and
+  Outfit, best-RPM value correct, tap opens the game; with a
+  Pomodoro panel open, the row does not open the spinner over it.
 
 ## Files
 

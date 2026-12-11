@@ -13,8 +13,11 @@
 //   alma_ui_tap() runs on CLICKED — a long press never pets, feeds or
 //   sleeps her. A drag is a volume swipe (the SDK claims it) or a flick
 //   inside the game, and moving more than 24 px vetoes the entry.
-//   The game can also be opened from the console/remote
-//   (alma_spinner=open) and closed the same way.
+//   The game can also be opened from the Spinner row on the settings
+//   menu (its value shows the best RPM) and from the console/remote
+//   (alma_spinner=open), and closed the same way. It never opens over
+//   the Pomodoro panel, and opening it while it is already open is a
+//   no-op.
 // Exit — the X button on the panel, the Sleep button (which also starts
 //   the goodnight ritual), a console/remote =close, 60 s without a
 //   flick, or falling asleep (the goodnight ritual closes it, and the

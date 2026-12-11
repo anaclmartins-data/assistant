@@ -13,7 +13,7 @@
 // alma_diag_parse(). There is no shell, no arbitrary code, no free-form
 // command: anything not on the list is refused. The remote side also
 // rate-limits accepted console lines (2 s apart). The list is: alma_pet?,
-// alma_pet=feed|pet|sleep|wake|outfit:0-6, alma_weather?|=refresh,
+// alma_pet=feed|pet|sleep|wake|outfit:0-6|outfit:auto, alma_weather?|=refresh,
 // alma_update?|=check|=install, alma_battery?, alma_sleep?|=sleep|=wake,
 // alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip,
 // alma_spinner?|=open|=close|=spin:RPM|=reset-best,
@@ -34,7 +34,7 @@ typedef enum {
     ALMA_DIAG_PET_PET,         // "alma_pet=pet"
     ALMA_DIAG_PET_SLEEP,       // "alma_pet=sleep"
     ALMA_DIAG_PET_WAKE,        // "alma_pet=wake"
-    ALMA_DIAG_PET_OUTFIT,      // "alma_pet=outfit:N", N 0..6, returned in *outfit
+    ALMA_DIAG_PET_OUTFIT,      // "alma_pet=outfit:N" (N 0..6) or "=outfit:auto" (-1), in *outfit
     ALMA_DIAG_WEATHER_STATUS,  // "alma_weather?"
     ALMA_DIAG_WEATHER_REFRESH, // "alma_weather=refresh"
     ALMA_DIAG_UPDATE_STATUS,   // "alma_update?"

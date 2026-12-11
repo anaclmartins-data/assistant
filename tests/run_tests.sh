@@ -41,6 +41,9 @@ run "spinner (physics + drag/fling + reward/best + entry)" \
 run "intentions (morning prompt + ticks + breathing + lines)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_intentions_test.c -o /tmp/alma_intentions_test -lm && /tmp/alma_intentions_test'
 
+run "outfit (choice names + weather arbitration + picker state)" \
+    bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_outfit_test.c -o /tmp/alma_outfit_test && /tmp/alma_outfit_test'
+
 run "pomodoro (timer cycle + long break + pause/cancel + settings v5)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_pomodoro_test.c -o /tmp/alma_pomodoro_test && /tmp/alma_pomodoro_test'
 

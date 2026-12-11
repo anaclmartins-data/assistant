@@ -49,7 +49,10 @@ int main(void)
     CHECK(alma_diag_parse("alma_pet=outfit:6", &o) == ALMA_DIAG_PET_OUTFIT && o == 6, "outfit 6");
     // Everything else is refused: out of range, non-digits, trailing junk,
     // unknown commands, shell-ish input, empty input.
+    CHECK(alma_diag_parse("alma_pet=outfit:auto", &o) == ALMA_DIAG_PET_OUTFIT && o == -1, "outfit auto -> -1");
     CHECK(alma_diag_parse("alma_pet=outfit:7", &o) == ALMA_DIAG_NONE, "outfit 7 refused");
+    CHECK(alma_diag_parse("alma_pet=outfit:Auto", &o) == ALMA_DIAG_NONE, "outfit Auto refused");
+    CHECK(alma_diag_parse("alma_pet=outfit:auto ", &o) == ALMA_DIAG_NONE, "outfit auto trailing space refused");
     CHECK(alma_diag_parse("alma_pet=outfit:10", &o) == ALMA_DIAG_NONE, "outfit 10 refused");
     CHECK(alma_diag_parse("alma_pet=outfit:x", &o) == ALMA_DIAG_NONE, "outfit x refused");
     CHECK(alma_diag_parse("alma_pet=outfit:3 ", &o) == ALMA_DIAG_NONE, "trailing space refused");

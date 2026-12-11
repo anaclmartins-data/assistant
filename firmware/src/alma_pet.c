@@ -8,6 +8,7 @@
 
 #include "alma_settings.h"
 #include "alma_intentions.h"
+#include "alma_outfit.h"
 #include "alma_ritual.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -290,7 +291,11 @@ bool alma_pet_console(const char *line) {
     else if (!strcmp(a, "=sleep")) alma_ritual_goodnight("console");
     else if (!strcmp(a, "=wake")) alma_ritual_wake("console");
     else if (!strncmp(a, "=ff:", 4)) tick_minutes(atoi(a + 4) > 2000 ? 2000 : atoi(a + 4));   // test: fast-forward minutes
-    else if (!strncmp(a, "=outfit:", 8)) alma_pet_set_outfit((alma_outfit_t)atoi(a + 8));
+    // Outfit: =outfit:N is a manual pick, persisted like a menu tap
+    // (it sticks until Auto); =outfit:auto hands her back to the
+    // weather. See alma_outfit.h.
+    else if (!strcmp(a, "=outfit:auto")) alma_outfit_choose(-1);
+    else if (!strncmp(a, "=outfit:", 8)) alma_outfit_choose(atoi(a + 8));
     else if (!strncmp(a, "=set:", 5)) {   // test: set needs H,P,E,L
         int h, p, e, l;
         if (sscanf(a + 5, "%d,%d,%d,%d", &h, &p, &e, &l) != 4) return false;

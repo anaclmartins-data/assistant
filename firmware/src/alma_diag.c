@@ -69,6 +69,11 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
         if (outfit) *outfit = value;
         return ALMA_DIAG_SPINNER_SPIN;
     }
+    // "alma_pet=outfit:auto" — hand the outfit back to the weather.
+    if (exact(line, "alma_pet=outfit:auto")) {
+        if (outfit) *outfit = -1;
+        return ALMA_DIAG_PET_OUTFIT;
+    }
     // "alma_pet=outfit:N" — exactly one digit, 0..6, nothing after it.
     const char p[] = "alma_pet=outfit:";
     size_t n = sizeof(p) - 1;

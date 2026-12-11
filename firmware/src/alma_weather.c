@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "alma_outfit.h"
 #include "alma_settings.h"
 
 #ifndef ALMA_WEATHER_HOST_TEST
@@ -196,8 +197,9 @@ static void fetch_task(void *arg)
         snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f (sleeping, night kept)", temp, code, wind);
         goto out;
     }
-    if (st.outfit_override >= 0) {
-        /* A forced outfit from the settings portal wins over the weather. */
+    if (!alma_outfit_weather_applies(st.outfit_override)) {
+        /* A manual outfit pick (menu, portal or console) sticks: the
+         * weather never stomps it. See alma_outfit.h. */
         snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f (outfit forced %d)", temp, code, wind, st.outfit_override);
         goto out;
     }

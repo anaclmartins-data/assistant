@@ -27,6 +27,8 @@ Her look reflects the weather where Ana is (London, Europe/London). Weather come
 
 All three of rain, sun and cold were previewed on Alma's screen on 8 Dec 2026 via `display.draw_file` (temporary image, not the permanent avatar) and Ana approved all of them.
 
+Outfit choice (2026-12-11, on `main`, unreleased): the Settings menu has an Outfit row (with Pomodoro and Spinner) showing the current choice — a picked outfit's name, or "Auto (Cold)" naming what the weather has her in. Tapping it opens a list (Auto, None, Rain, Sun, Cold, Snow, Wind, Night) with a tick on the current choice; tapping an entry applies it at once. A manual pick sticks — persisted in settings (`outfit_override`, the same value the web portal's Outfit select edits, so menu and portal always agree) — and the weather fetch never stomps it. Choosing Auto hands her back to the weather with an immediate refresh rather than waiting for the 30-minute fetch; if that fetch fails, the previous outfit stays until one succeeds. Sleeping still shows the night outfit over any choice. The console/remote `alma_pet=outfit:N` is a manual pick too (it persists); `alma_pet=outfit:auto` returns her to the weather. Logic in `firmware/src/alma_outfit.{h,c}`, host-tested (`tests/alma_outfit_test.c`).
+
 ## Personality
 Playful and cheeky (chosen over warm/gentle and calm/wise).
 - Warm, curious, short natural talk like a friend

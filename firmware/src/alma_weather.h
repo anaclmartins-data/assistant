@@ -10,10 +10,9 @@
 //   rain codes 51,53,55,61,63,65,80,81,82,95 -> rain
 //   temperature < 15 C                       -> cold
 //   temperature >= 25 C and code 0/1         -> sun
-//   wind >= 20 km/h                          -> wind
 //   quiet hours 22:00-07:00                  -> night
 //   otherwise                                -> none
-//   plus background clouds when cloudy (alma_weather_clouds), and sunglasses over any of these when the sky is clear by day (alma_weather_shades)
+//   plus overlays: background clouds when cloudy (alma_weather_clouds), wind >= 20 km/h (alma_weather_windy), and sunglasses over any of these when the sky is clear by day (alma_weather_shades)
 // Sleeping already forces the night outfit in alma_pet.c, so the weather
 // task does not change the outfit while she sleeps.
 // The mapping + parser are pure C (no ESP-IDF) so they can be host-tested:
@@ -30,6 +29,8 @@ alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool i
 bool alma_weather_shades(int code, bool is_night);
 // Background clouds from the weather code: 0 none, 1 partly cloudy, 2 overcast/fog.
 int alma_weather_clouds(int code);
+// Wind overlay: >= 20 km/h, on top of any outfit (never an outfit by itself).
+bool alma_weather_windy(float wind_kmh);
 bool alma_weather_parse(const char *json, float *temp_c, int *code, float *wind_kmh);
 void alma_weather_init(void);        // first fetch ~60 s after boot, then every 30 min
 bool alma_weather_refresh(void);     // manual fetch; false if one is already running

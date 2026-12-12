@@ -54,7 +54,7 @@ alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool i
     if (is_rain_code(code)) return ALMA_OUTFIT_RAIN;
     if (temp_c < 15.0f) return ALMA_OUTFIT_COLD;
     if (temp_c >= 25.0f && (code == 0 || code == 1)) return ALMA_OUTFIT_SUN;
-    if (wind_kmh >= 20.0f) return ALMA_OUTFIT_WIND;
+    (void)wind_kmh;   /* wind is an overlay now (alma_weather_windy), never an outfit by itself */
     if (is_night) return ALMA_OUTFIT_NIGHT;
     return ALMA_OUTFIT_NONE;
 }
@@ -64,6 +64,13 @@ alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool i
 bool alma_weather_shades(int code, bool is_night)
 {
     return !is_night && (code == 0 || code == 1);
+}
+
+/* Wind overlay: gusts, lean and a streaming bow ribbon over whatever she wears
+ * (cold + windy = the cold outfit blown about). 20 km/h is a moderate breeze. */
+bool alma_weather_windy(float wind_kmh)
+{
+    return wind_kmh >= 20.0f;
 }
 
 /* Background clouds: 0 none, 1 partly cloudy (code 2), 2 overcast or fog (3, 45, 48). */
@@ -215,7 +222,8 @@ static void fetch_task(void *arg)
         snprintf(s_last, sizeof(s_last), "parse failed");
         goto out;
     }
-    alma_pet_set_clouds(alma_weather_clouds(code));   /* sky is real weather: shown whatever outfit she wears */
+    alma_pet_set_clouds(alma_weather_clouds(code));
+    alma_pet_set_wind(alma_weather_windy(wind));   /* sky is real weather: shown whatever outfit she wears */
     alma_pet_view_t v;
     alma_pet_get(&v);
     if (v.sleeping) {
@@ -234,6 +242,7 @@ static void fetch_task(void *arg)
     alma_outfit_t outfit = alma_weather_outfit(temp, code, wind, night);
     bool shades = alma_weather_shades(code, night);
     snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f -> outfit %d%s%s", temp, code, wind, (int)outfit, shades ? " + shades" : "", alma_weather_clouds(code) ? " + clouds" : "");
+    if (alma_weather_windy(wind)) strncat(s_last, " + wind", sizeof(s_last) - strlen(s_last) - 1);
     if (outfit != v.outfit) {
         ESP_LOGI(TAG, "%s", s_last);
         alma_pet_set_outfit(outfit);   /* only on a real change (this clears the shades) */

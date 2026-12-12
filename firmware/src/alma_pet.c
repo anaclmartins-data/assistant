@@ -10,6 +10,7 @@
 #include "alma_intentions.h"
 #include "alma_outfit.h"
 #include "alma_ritual.h"
+#include "alma_ui.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -25,7 +26,16 @@ static const char *TAG = "alma.pet";
 extern void alma_set_look(int outfit, int mood) __attribute__((weak));
 extern void alma_set_shades(int on) __attribute__((weak));
 extern void alma_set_clouds(int amount) __attribute__((weak));
-static volatile uint8_t s_clouds;
+extern void alma_set_wind(int on) __attribute__((weak));
+extern void alma_set_sky_time(int minute_of_day) __attribute__((weak));
+extern void alma_avatar_cheer(int kind) __attribute__((weak));
+// Loneliness is runtime-only (never saved, so a reboot never starts lonely):
+// minutes she has been awake, out of quiet hours and un-handled. 3 h = a bit lonely.
+#define LONELY_AFTER_MIN 180
+static volatile int s_alone_min;
+static volatile bool s_lonely;
+static volatile int64_t s_last_inter_us;
+static volatile uint8_t s_clouds, s_wind;
 static volatile uint8_t s_shades;   // runtime only: the weather sets it again after every fetch
 
 #define MAGIC 0xA1AA0001u
@@ -95,6 +105,7 @@ static alma_mood_t mood_of(const blob_t *b) {
     if (b->need[ALMA_NEED_HUNGER] < 25) return ALMA_MOOD_HUNGRY;
     if (b->need[ALMA_NEED_ENERGY] < 20) return ALMA_MOOD_SLEEPY;
     if (b->need[ALMA_NEED_HAPPY] < 25) return ALMA_MOOD_SAD;
+    if (s_lonely) return ALMA_MOOD_LONELY;
     bool all_high = true;
     for (int i = 0; i < ALMA_NEED_COUNT; i++) all_high = all_high && b->need[i] >= 85;
     return all_high ? ALMA_MOOD_EXCITED : ALMA_MOOD_NORMAL;
@@ -107,8 +118,13 @@ static void push_look(void) {
     b = s_b;
     taskEXIT_CRITICAL(&s_lock);
     int outfit = b.sleeping ? ALMA_OUTFIT_NIGHT : b.outfit;
+    if (alma_set_sky_time) {   // time-of-day sky: sun / moon / stars follow the phone-synced clock
+        struct tm lt;
+        alma_set_sky_time(muse_clock_local(&lt) ? lt.tm_hour * 60 + lt.tm_min : -1);   // -1: clock unknown, no sky
+    }
     if (alma_set_shades) alma_set_shades(s_shades && !b.sleeping);
     if (alma_set_clouds) alma_set_clouds(b.sleeping ? 0 : s_clouds);
+    if (alma_set_wind) alma_set_wind(s_wind && !b.sleeping);
     alma_set_look(outfit, (int)mood_of(&b));
 }
 
@@ -134,6 +150,30 @@ static void touch_state(void) {
     taskENTER_CRITICAL(&s_lock);
     s_dirty = true;
     taskEXIT_CRITICAL(&s_lock);
+}
+
+bool alma_pet_note_interaction(void) {
+    bool was_lonely = s_lonely;
+    s_last_inter_us = esp_timer_get_time();
+    s_alone_min = 0;
+    if (was_lonely) {
+        s_lonely = false;
+        push_look();
+        // She brightens: a little cheer, no guilt, no questions.
+        if (alma_avatar_cheer) alma_avatar_cheer(0);
+        alma_ui_show_line("Oh, hi! I missed you.", 3);
+    }
+    return was_lonely;
+}
+
+float alma_pet_alone_secs(void) {
+    float idle = muse_state_idle_secs();
+    int64_t last = s_last_inter_us;
+    if (last > 0) {
+        float since = (float)((esp_timer_get_time() - last) / 1000000);
+        if (since < idle) idle = since;
+    }
+    return idle;
 }
 
 // One minute of life. Gentle numbers: from full, hunger lasts ~8 h awake.
@@ -162,6 +202,24 @@ static void tick_minutes(int minutes) {
         taskEXIT_CRITICAL(&s_lock);
     }
     if (rested_wake) alma_ritual_wake("rested");
+    // Loneliness clock: runs only while she is awake outside quiet hours, so
+    // a night's sleep or a reboot never leaves her lonely. Any handling in the
+    // last minute resets it.
+    {
+        bool asleep_now;
+        taskENTER_CRITICAL(&s_lock);
+        asleep_now = s_b.sleeping;
+        taskEXIT_CRITICAL(&s_lock);
+        if (asleep_now || alma_pet_quiet_hours()) {
+            s_alone_min = 0;
+            s_lonely = false;
+        } else if (alma_pet_alone_secs() < 90.0f) {
+            s_alone_min = 0;
+            s_lonely = false;
+        } else if (++s_alone_min >= LONELY_AFTER_MIN) {
+            s_lonely = true;
+        }
+    }
     // Night and quiet for 10 minutes: she nods off (any touch or voice wakes her).
     bool sl;
     taskENTER_CRITICAL(&s_lock);
@@ -183,6 +241,8 @@ static void poll_cb(void *arg) {
     (void)arg;
     float secs;
     muse_mode_t mode = muse_state_mode(&secs);
+    // Any touch, button or voice in the last few seconds means she has company.
+    if (muse_state_idle_secs() < 6.0f) alma_pet_note_interaction();
     if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
         // Talking during the goodnight wind-down cancels it: Ana is
         // talking to her, not putting her to sleep.
@@ -206,6 +266,7 @@ static void poll_cb(void *arg) {
 }
 
 void alma_pet_feed(void) {
+    alma_pet_note_interaction();
     bool was_sleeping;
     taskENTER_CRITICAL(&s_lock);
     bool hungry = s_b.need[ALMA_NEED_HUNGER] < 90;
@@ -239,6 +300,7 @@ void alma_pet_play_reward(int happy_delta, int energy_delta) {
 }
 
 void alma_pet_pet(void) {
+    alma_pet_note_interaction();
     int64_t now = esp_timer_get_time();
     if (now - s_last_pet_us < 3000000) return;   // one pet per 3 s counts
     s_last_pet_us = now;
@@ -284,6 +346,12 @@ void alma_pet_set_clouds(int amount) {
     push_look();
 }
 
+void alma_pet_set_wind(bool on) {
+    if (s_wind == (on ? 1 : 0)) return;
+    s_wind = on ? 1 : 0;
+    push_look();
+}
+
 void alma_pet_set_shades(bool on) {
     if (s_shades == (on ? 1 : 0)) return;
     s_shades = on ? 1 : 0;
@@ -291,7 +359,7 @@ void alma_pet_set_shades(bool on) {
 }
 
 const char *alma_mood_name(alma_mood_t m) {
-    static const char *const n[] = {"normal", "hungry", "sleepy", "sad", "sick", "excited"};
+    static const char *const n[] = {"normal", "hungry", "sleepy", "sad", "sick", "excited", "lonely"};
     return (unsigned)m < sizeof(n) / sizeof(n[0]) ? n[m] : "?";
 }
 const char *alma_need_name(alma_need_t n) {

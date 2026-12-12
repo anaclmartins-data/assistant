@@ -41,6 +41,7 @@
 #include "alma_sleep.h"
 
 #ifndef ALMA_HANDLE_HOST_TEST
+#include "alma_ui.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -54,6 +55,8 @@ static const char *TAG = "alma.handle";
  * build without them still links (and the host test links without them). */
 extern void alma_avatar_tumble(void) __attribute__((weak));
 extern void alma_avatar_plug(void) __attribute__((weak));
+extern void alma_avatar_shake(void) __attribute__((weak));
+extern void alma_avatar_cheer(int kind) __attribute__((weak));
 
 #define POLL_MS 100
 #define UPSIDE_HOLD 4        // 4 filtered polls: ~0.5 s upside-down incl. filter lag
@@ -62,6 +65,7 @@ extern void alma_avatar_plug(void) __attribute__((weak));
 #define BOOT_PLUG_DELAY_MS 3000
 #define TUMBLE_SECS 2.5f
 #define PLUG_SECS 2.5f
+#define ALMA_PICKUP_GREET_AFTER_S (20 * 60)   // left alone this long before a pickup earns a hello
 
 /* ---------------------------------------------------------------------------
  * Pure logic (host-tested).
@@ -144,7 +148,59 @@ alma_handle_event_t alma_handle_step(alma_handle_state_t *s, int16_t x, int16_t 
         s->last_tumble_ms = now_ms;
         s->armed = false;
         s->upside_n = 0;
+        s->viol = 0;
+        s->ref_valid = false;
         return ALMA_HANDLE_TUMBLE;
+    }
+
+    // --- shake and pickup: need a real sample (an all-zero vector means no IMU) ---
+    if (x == 0 && y == 0 && z == 0) return ALMA_HANDLE_NONE;
+    int64_t jerk2 = 0;
+    if (s->prev_valid) {
+        int64_t dx = x - s->px, dy = y - s->py, dz = z - s->pz;
+        jerk2 = dx * dx + dy * dy + dz * dz;
+    }
+    s->px = x; s->py = y; s->pz = z;
+    bool had_prev = s->prev_valid;
+    s->prev_valid = true;
+    if (!had_prev) return ALMA_HANDLE_NONE;
+
+    // Hard shake: 4 violent jumps within the last 10 polls. Ignored for a
+    // few seconds after a tumble (a flip is violent too).
+    bool violent = jerk2 >= (int64_t)ALMA_SHAKE_JERK_MG * ALMA_SHAKE_JERK_MG;
+    s->viol = (uint16_t)(((s->viol << 1) | (violent ? 1u : 0u)) & 0x3FFu);
+    if (__builtin_popcount(s->viol) >= ALMA_SHAKE_COUNT &&
+        (s->last_shake_ms == 0 || (uint32_t)(now_ms - s->last_shake_ms) >= ALMA_SHAKE_COOLDOWN_MS) &&
+        (uint32_t)(now_ms - s->last_tumble_ms) >= 3000) {
+        s->last_shake_ms = now_ms;
+        s->viol = 0;
+        s->ref_valid = false;
+        s->still_n = 0;
+        return ALMA_HANDLE_SHAKE;
+    }
+
+    // Pickup: she has been sitting still (resting vector trusted after 2 s
+    // of calm), then the vector moves 300 mg or more away from it. The
+    // reference follows slow drift while she is still, so a slow tilt is
+    // not a pickup.
+    bool calm = jerk2 < (int64_t)80 * 80;
+    if (calm) {
+        if (s->still_n < 1000) s->still_n++;
+        if (s->still_n >= ALMA_PICKUP_SETTLE_POLLS) {
+            s->rx = x; s->ry = y; s->rz = z; s->ref_valid = true;
+        }
+    } else {
+        s->still_n = 0;
+    }
+    if (s->ref_valid) {
+        int64_t dx = x - s->rx, dy = y - s->ry, dz = z - s->rz;
+        if (dx * dx + dy * dy + dz * dz >= (int64_t)ALMA_PICKUP_DELTA_MG * ALMA_PICKUP_DELTA_MG &&
+            (s->last_pickup_ms == 0 || (uint32_t)(now_ms - s->last_pickup_ms) >= ALMA_PICKUP_COOLDOWN_MS)) {
+            s->last_pickup_ms = now_ms;
+            s->ref_valid = false;
+            s->still_n = 0;
+            return ALMA_HANDLE_PICKUP;
+        }
     }
     return ALMA_HANDLE_NONE;
 }
@@ -201,6 +257,27 @@ static void handle_task(void *arg)
             ESP_LOGI(TAG, "flip -> tumble (accel %d,%d,%d mg)", ax, ay, az);
             if (alma_avatar_tumble) alma_avatar_tumble();
             alma_pet_pet();   // +happiness, like being petted
+        } else if (ev == ALMA_HANDLE_SHAKE) {
+            // Shaken hard: dizzy and grumbly (milder cousin of the tumble). No
+            // penalty to her needs; it only counts as being handled.
+            alma_pet_note_interaction();
+            if (!muse_state_asleep()) {
+                ESP_LOGI(TAG, "hard shake -> dizzy grumble");
+                if (alma_avatar_shake) alma_avatar_shake();
+                alma_ui_show_line("Hmph! Easy, easy!", 3);
+            }
+        } else if (ev == ALMA_HANDLE_PICKUP) {
+            // Picked up. If she had been left alone a while, say hello with a
+            // hop. (If she was lonely, note_interaction does the happier
+            // "missed you" welcome itself.) While the screen is dark the
+            // wake ritual greets her instead.
+            float alone = alma_pet_alone_secs();
+            bool lonely_greeted = alma_pet_note_interaction();
+            if (!muse_state_asleep() && !lonely_greeted && alone >= ALMA_PICKUP_GREET_AFTER_S) {
+                ESP_LOGI(TAG, "picked up after %.0f min -> hello", alone / 60.0f);
+                if (alma_avatar_cheer) alma_avatar_cheer(0);
+                alma_ui_show_line("Hi! You're back!", 3);
+            }
         } else if (ev == ALMA_HANDLE_PLUG) {
             ESP_LOGI(TAG, "USB plug-in -> surprise");
             if (alma_avatar_plug) alma_avatar_plug();
@@ -235,6 +312,14 @@ bool alma_handle_console(const char *line)
         if (alma_avatar_plug) alma_avatar_plug();
         muse_state_make_happy();
         printf("@alma_handle plug (test trigger)\n");
+    } else if (!strcmp(a, "=shake")) {
+        if (alma_avatar_shake) alma_avatar_shake();
+        alma_ui_show_line("Hmph! Easy, easy!", 3);
+        printf("@alma_handle shake (test trigger)\n");
+    } else if (!strcmp(a, "=hello")) {
+        if (alma_avatar_cheer) alma_avatar_cheer(0);
+        alma_ui_show_line("Hi! You're back!", 3);
+        printf("@alma_handle hello (test trigger)\n");
     } else if (!strcmp(a, "=probe")) {
         printf("@alma_handle imu_ok=%d last_accel_mg=[%d,%d,%d] usb=%d armed=%d upside_n=%d\n",
                s_imu_ok, s_last_ax, s_last_ay, s_last_az,

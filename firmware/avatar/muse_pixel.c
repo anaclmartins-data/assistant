@@ -106,24 +106,27 @@ enum {
     ALMA_MOOD_SAD = 3,
     ALMA_MOOD_SICK = 4,
     ALMA_MOOD_EXCITED = 5,
+    ALMA_MOOD_LONELY = 6,
 };
 
 /* alma_set_look() just stores two ints; render reads them each frame. */
 static volatile int s_alma_outfit;
 static volatile int s_alma_shades;
-static volatile int s_alma_clouds;
+static volatile int s_alma_clouds, s_alma_wind;
 static volatile int s_alma_mood;
 static bool s_sick_tint;
 
 /* Sunglasses over any outfit (clear sunny day); the night look ignores them. */
 void alma_set_shades(int on) { s_alma_shades = on ? 1 : 0; }
+/* Wind overlay over any outfit (the wind outfit itself also turns it on). */
+void alma_set_wind(int on) { s_alma_wind = on ? 1 : 0; }
 /* Background clouds for a cloudy day: 0 none, 1 partly cloudy, 2 overcast. */
 void alma_set_clouds(int amount) { s_alma_clouds = (amount < 0 || amount > 2) ? 0 : amount; }
 
 void alma_set_look(int outfit, int mood)
 {
     s_alma_outfit = (outfit >= ALMA_OUTFIT_NONE && outfit <= ALMA_OUTFIT_NIGHT) ? outfit : ALMA_OUTFIT_NONE;
-    s_alma_mood = (mood >= ALMA_MOOD_NORMAL && mood <= ALMA_MOOD_EXCITED) ? mood : ALMA_MOOD_NORMAL;
+    s_alma_mood = (mood >= ALMA_MOOD_NORMAL && mood <= ALMA_MOOD_LONELY) ? mood : ALMA_MOOD_NORMAL;
 }
 
 /* Alma reacts to handling (alma_handle.c): a flip tumbles her, a plug-in
@@ -134,6 +137,19 @@ static volatile int s_tumble_req, s_plug_req;
 static float s_tumble_t0 = -1, s_plug_t0 = -1;
 #define ALMA_TUMBLE_SECS 2.5f
 #define ALMA_PLUG_SECS 2.5f
+
+/* Cheer (a hop with a happy face and hearts) and the dizzy shake grumble.
+ * kind 0 = a quick hello (1.8 s), 1 = a bigger celebration (2.6 s). */
+static volatile int s_cheer_req = -1, s_shake_req;
+static int s_cheer_kind;
+static float s_cheer_t0 = -1, s_shake_t0 = -1;
+#define ALMA_SHAKE_SECS 2.4f
+static volatile int s_alma_sky_min = -1;
+
+void alma_avatar_cheer(int kind) { s_cheer_req = kind ? 1 : 0; }
+void alma_avatar_shake(void) { s_shake_req = 1; }
+/* Time-of-day sky: minute of the local day (0..1439), -1 = clock unknown (no sky). */
+void alma_set_sky_time(int m) { s_alma_sky_min = (m >= 0 && m < 1440) ? m : -1; }
 
 void alma_avatar_tumble(void) { s_tumble_req = 1; }
 void alma_avatar_plug(void) { s_plug_req = 1; }
@@ -1484,6 +1500,95 @@ static void draw_clouds(float t, int amount)
     }
 }
 
+/* Lonely: a slow "..." thought beside her head, one dot more every couple of seconds. */
+static void draw_lonely_dots(const avatar_t *j, float t)
+{
+    int cx = iround(j->cx);
+    int top = iround(j->cy - j->b);
+    int n = 1 + ((int)(t * 0.5f) % 3);
+    for (int i = 0; i < n; i++) {
+        px(cx + 13 + i * 3, top + 8, C_WHITE);
+        px(cx + 14 + i * 3, top + 8, C_BL);
+    }
+}
+
+/* Dizzy stars circling her head after a hard shake. */
+static void draw_dizzy_stars(const avatar_t *j, float t)
+{
+    int cx = iround(j->cx);
+    int y0 = iround(j->cy - j->b) + 6;
+    for (int i = 0; i < 3; i++) {
+        float a = t * 9.0f + (float)i * 2.0944f;
+        int x = cx + iround(cosf(a) * 11.0f);
+        int y = y0 + iround(sinf(a) * 2.5f);
+        px(x, y, C_YEL);
+        px(x + 1, y, C_YEL);
+    }
+}
+
+/* Time-of-day sky, drawn behind everything: a sun that crosses the top of the
+ * screen from 06:00 to 19:00 (low and warm near the horizon), then a crescent
+ * moon and twinkling stars from 19:00 to 06:00. No clock = no sky. It is
+ * decoration only: dim, small, kept to the upper screen, never over her. */
+static void sky_disc(int cx, int cy, int r, uint8_t c)
+{
+    for (int dy = -r; dy <= r; dy++) {
+        for (int dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r * r + r / 2) {
+                px(cx + dx, cy + dy, c);
+            }
+        }
+    }
+}
+
+static void draw_sky(float t, int minute)
+{
+    if (minute < 0) {
+        return;
+    }
+    float h = (float)minute / 60.0f;
+    if (h >= 6.0f && h < 19.0f) {
+        float f = (h - 6.0f) / 13.0f;                       /* 0 sunrise .. 1 sunset */
+        int x = 7 + iround(f * 50.0f);
+        int y = 22 - iround(sinf(f * 3.1416f) * 17.0f);     /* peaks at y=5: clear of her bow */
+        bool low = f < 0.12f || f > 0.88f;                  /* warm near the horizon */
+        sky_disc(x, y, 3, C_YEL);
+        if (low) {
+            for (int dy = 1; dy <= 3; dy++) {               /* lower half glows pink: a sinking sun */
+                for (int dx = -3; dx <= 3; dx++) {
+                    if (dx * dx + dy * dy <= 11) {
+                        px(x + dx, y + dy, C_BOWD);
+                    }
+                }
+            }
+        } else {
+            sky_disc(x, y, 1, C_WHITE);
+        }
+        if (!low && ((int)(t * 1.5f) & 1)) {                /* slow twinkle of rays */
+            px(x - 5, y, C_YEL); px(x + 5, y, C_YEL); px(x, y - 5, C_YEL); px(x, y + 5, C_YEL);
+        } else if (!low) {
+            px(x - 4, y - 4, C_YEL); px(x + 4, y - 4, C_YEL); px(x - 4, y + 4, C_YEL); px(x + 4, y + 4, C_YEL);
+        }
+    } else {
+        float n = (h >= 19.0f ? h - 19.0f : h + 5.0f) / 11.0f;   /* 0 dusk .. 1 dawn */
+        int x = 7 + iround(n * 50.0f);
+        int y = 22 - iround(sinf(n * 3.1416f) * 17.0f);
+        sky_disc(x, y, 3, C_BH);
+        sky_disc(x + 2, y - 1, 3, C_BG);                    /* bite out of the disc: a crescent */
+        int stars = (h >= 20.0f || h < 5.0f) ? 14 : 6;      /* fewer at dusk and dawn */
+        for (int i = 0; i < stars; i++) {
+            int sx = 2 + (i * 37 + 11) % 60;
+            int sy = 2 + (i * 23 + 5) % 34;
+            if (abs(sx - x) < 5 && abs(sy - y) < 5) {
+                continue;                                   /* not on the moon */
+            }
+            if (fracf(t * 0.35f + (float)i * 0.37f) < 0.8f) {
+                px(sx, sy, (i % 3) ? C_BL : C_WHITE);
+            }
+        }
+    }
+}
+
 /* Hungry: a small bowl beside her feet. */
 static void draw_bowl(const avatar_t *j)
 {
@@ -1549,9 +1654,6 @@ static void draw_alma_look(const avatar_t *j, float eye_y, float eye_dx, float t
     case ALMA_OUTFIT_SNOW:
         draw_snowfall(t);
         break;
-    case ALMA_OUTFIT_WIND:
-        draw_wind(j, t);
-        break;
     case ALMA_OUTFIT_NIGHT:
         if (idle) {
             draw_zs(j, t);
@@ -1560,6 +1662,9 @@ static void draw_alma_look(const avatar_t *j, float eye_y, float eye_dx, float t
     default:
         break;
     }
+    if (s_alma_wind || outfit == ALMA_OUTFIT_WIND) {
+        draw_wind(j, t);   /* gusts and the bow ribbon, over any outfit */
+    }
     if (s_alma_shades && outfit != ALMA_OUTFIT_SUN && outfit != ALMA_OUTFIT_NIGHT) {
         draw_sunglasses(j, eye_y, eye_dx);   /* clear daytime sky: shades over any outfit */
     }
@@ -1567,6 +1672,9 @@ static void draw_alma_look(const avatar_t *j, float eye_y, float eye_dx, float t
         return;
     }
     switch (eff_mood) {
+    case ALMA_MOOD_LONELY:
+        draw_lonely_dots(j, t);
+        break;
     case ALMA_MOOD_HUNGRY:
         draw_bowl(j);
         break;
@@ -1657,6 +1765,18 @@ void muse_pixel_render(const muse_pose_t *p)
     float plug_t = s_plug_t0 >= 0 ? t - s_plug_t0 : 99.0f;
     bool tumbling = tumble_t < ALMA_TUMBLE_SECS;
     bool plugging = plug_t < ALMA_PLUG_SECS;
+    if (s_cheer_req >= 0) { s_cheer_kind = s_cheer_req; s_cheer_req = -1; s_cheer_t0 = t; }
+    if (s_shake_req) { s_shake_req = 0; s_shake_t0 = t; }
+    float cheer_dur = s_cheer_kind ? 2.6f : 1.8f;
+    float cheer_t = s_cheer_t0 >= 0 ? t - s_cheer_t0 : 99.0f;
+    float shake_t = s_shake_t0 >= 0 ? t - s_shake_t0 : 99.0f;
+    bool shaking = shake_t < ALMA_SHAKE_SECS;
+    if (cheer_t < cheer_dur && !shaking) {
+        /* The cheer rides on the happy (petted) reaction: hop, ^^ eyes, grin,
+         * blush and hearts, fading out over its duration. */
+        float h = 1.0f - cheer_t / cheer_dur;
+        happy = fmaxf(happy, h);
+    }
     bool working = mode == MUSE_MODE_THINKING && p->working > 0.5f;
     muse_speaking_update(&speech, mode == MUSE_MODE_SPEAKING, dt, p->mode_t, level);
 
@@ -1718,7 +1838,7 @@ void muse_pixel_render(const muse_pose_t *p)
         bow_wiggle = sinf(t * 1.8f + 0.6f) * 0.3f;
         break;
     }
-    if (outfit == ALMA_OUTFIT_WIND) {
+    if (outfit == ALMA_OUTFIT_WIND || s_alma_wind) {
         lean += 2.5f + sinf(t * 3.0f) * 0.8f;   /* braces against a steady gust */
         bow_wiggle += 1.5f + sinf(t * 10.0f) * 1.2f;
     }
@@ -1739,6 +1859,13 @@ void muse_pixel_render(const muse_pose_t *p)
         lean += sinf(tumble_t * 12.0f) * 6.0f;
         hop += fabsf(sinf(tumble_t * 9.0f)) * 4.0f;
         bow_wiggle += sinf(tumble_t * 16.0f) * 1.5f;
+    }
+    if (shaking) {
+        /* Shaken hard: a fast wobble that dies away in a second, then she stands
+         * there grumpy. Milder than the tumble: no hop, smaller lean. */
+        float k = clampf(1.0f - shake_t / 1.2f, 0, 1);
+        lean += sinf(shake_t * 26.0f) * 3.2f * k;
+        bow_wiggle += sinf(shake_t * 30.0f) * 1.2f * k;
     }
     if (plugging) {
         /* The plug-in surprise: excited little hops and a spinning bow. */
@@ -1766,6 +1893,7 @@ void muse_pixel_render(const muse_pose_t *p)
     /* ---- background layers ---- */
     float aura_r = 29.0f + level * 4.0f + sinf(t * 1.5f) * 1.0f;
     float aura_s = (0.75f * boot + level * 0.4f) * fade;
+    draw_sky(t, s_alma_sky_min);
     draw_aura(j.cx, j.cy - 3, aura_r, aura_s);
     if (s_alma_clouds) {
         draw_clouds(t, s_alma_clouds);
@@ -1794,7 +1922,7 @@ void muse_pixel_render(const muse_pose_t *p)
     draw_alma_clothes(&j, outfit);
 
     /* The bow sits on the teardrop point, which stays visible above it. */
-    draw_bow(j.cx, j.cy - j.b, bow_wiggle, eff_mood == ALMA_MOOD_SAD ? 2 : 0);
+    draw_bow(j.cx, j.cy - j.b, bow_wiggle, eff_mood == ALMA_MOOD_SAD ? 2 : (eff_mood == ALMA_MOOD_LONELY ? 1 : 0));
 
     /* ---- face ---- */
     float eye_y = j.fy - 0.5f;
@@ -1867,6 +1995,10 @@ void muse_pixel_render(const muse_pose_t *p)
         style = EYES_STAR;
         mouth = MOUTH_GRIN;
         break;
+    case ALMA_MOOD_LONELY:
+        open *= 0.82f;
+        mouth = MOUTH_FLAT;
+        break;
     default:
         break;
     }
@@ -1877,7 +2009,16 @@ void muse_pixel_render(const muse_pose_t *p)
     /* Handling reactions override the face for their 2.5 s, in any mode:
      * dizzy X eyes mid-tumble, then a happy landing; star eyes and a big
      * grin for the plug-in surprise. */
-    if (tumbling) {
+    if (shaking) {
+        if (shake_t < 1.1f) {          /* dizzy: X eyes, small "oh" mouth */
+            style = EYES_X;
+            mouth = MOUTH_O;
+        } else {                       /* grumbling: half-lidded eyes, flat mouth */
+            style = EYES_NORMAL;
+            open *= 0.55f;
+            mouth = MOUTH_FLAT;
+        }
+    } else if (tumbling) {
         style = tumble_t < 1.8f ? EYES_X : EYES_HAPPY;
         mouth = tumble_t < 1.8f ? MOUTH_O : MOUTH_GRIN;
     } else if (plugging) {
@@ -1886,6 +2027,10 @@ void muse_pixel_render(const muse_pose_t *p)
     }
 
     float gaze_x = s_eyes.gx;
+    if (eff_mood == ALMA_MOOD_LONELY) {   /* a wistful look off to the side and down */
+        gaze_x = sinf(t * 0.45f) * 0.7f;
+        gaze_y = 0.45f;
+    }
     if (eff_mood == ALMA_MOOD_SICK) {
         gaze_x = sinf(t * 7.0f) * 0.5f;
         gaze_y = sinf(t * 5.0f) * 0.3f;
@@ -1896,7 +2041,15 @@ void muse_pixel_render(const muse_pose_t *p)
 
     /* Tiny brows for the expressive states. */
     int bl = iround(j.fx - eye_dx), br = iround(j.fx + eye_dx), by = iround(eye_y) - 4;
-    if (working) {
+    if (shaking && shake_t >= 1.1f) {
+        /* Grumpy: brows slanting down toward the middle. */
+        px(bl - 1, by - 1, C_BROW); px(bl, by, C_BROW);
+        px(br, by, C_BROW); px(br + 1, by - 1, C_BROW);
+    } else if (eff_mood == ALMA_MOOD_LONELY && !working && mode == MUSE_MODE_IDLE) {
+        /* Wistful: inner ends up, outer ends down. */
+        px(bl - 1, by, C_BROW); px(bl, by - 1, C_BROW);
+        px(br, by - 1, C_BROW); px(br + 1, by, C_BROW);
+    } else if (working) {
         /* Busy, not puzzled: brows up a touch. */
         px(bl - 1, by - 1, C_BROW); px(bl, by - 1, C_BROW);
         px(br - 1, by - 1, C_BROW); px(br, by - 1, C_BROW);
@@ -1927,7 +2080,10 @@ void muse_pixel_render(const muse_pose_t *p)
 
     /* ---- foreground ---- */
     draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);
-    if (tumbling || plugging) {
+    if (shaking && shake_t < 1.4f) {
+        draw_dizzy_stars(&j, t);
+    }
+    if (tumbling || plugging || cheer_t < cheer_dur) {
         /* Extra twinkles around her for the whole reaction. */
         draw_sparkles(p, j.cx, j.cy, true, 2.0f, 6);
     }

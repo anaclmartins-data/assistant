@@ -134,6 +134,7 @@ int64_t alma_pomodoro_remaining_ms(const alma_pomodoro_t *p, int64_t now_ms)
  * ESP-IDF glue: esp_timer engine, LVGL panel, chirp, reward, console.
  * ------------------------------------------------------------------------- */
 #include "alma_learn.h"
+#include "alma_ui.h"
 #include "alma_pet.h"
 #include "alma_settings.h"
 #include "esp_log.h"
@@ -225,6 +226,10 @@ static void queue_label_update(void)
     lv_async_call(update_labels_cb, NULL);
 }
 
+// Alma celebrates every timer end with a hop, a happy face and hearts (the
+// avatar provides this; weak so a build without it still links).
+extern void alma_avatar_cheer(int kind) __attribute__((weak));
+
 // The phase-end chirp. muse_audio_chirp does not check the volume
 // itself, so gate here: volume 0 is silent, like the breathing tone.
 static void chirp(bool rising)
@@ -254,9 +259,13 @@ static void tick_cb(void *arg)
         alma_pet_play_reward(ALMA_POMODORO_REWARD_HAPPY * n,
                              ALMA_POMODORO_REWARD_ENERGY * n);
         muse_state_make_happy();   // the happy bounce, as the break starts
+        if (alma_avatar_cheer) alma_avatar_cheer(1);   // big celebration: she is proud of you
+        alma_ui_show_line("Focus done! Well done!", 4);
         chirp(true);               // rising: "go" — break time
         ESP_LOGI(TAG, "focus complete x%d, break started", ev.focus_completed);
     } else if (ev.entered_focus) {
+        if (alma_avatar_cheer) alma_avatar_cheer(0);   // a cheerful nudge back to it
+        alma_ui_show_line("Break's over. You've got this!", 4);
         chirp(false);              // falling: "done" — back to focus
         ESP_LOGI(TAG, "break over, focus started");
     }

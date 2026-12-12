@@ -103,9 +103,10 @@ int main(void)
     check_map("rain beats cold, 5C code 63", 5.0f, 63, 5.0f, false, ALMA_OUTFIT_RAIN);
     check_map("sun, 27C clear code 0", 27.0f, 0, 5.0f, false, ALMA_OUTFIT_SUN);
     check_map("sun needs clear, 27C code 2 is not sun", 27.0f, 2, 5.0f, false, ALMA_OUTFIT_NONE);
-    check_map("wind, 15C code 1 wind 35", 15.0f, 1, 35.0f, false, ALMA_OUTFIT_WIND);
-    check_map("wind, exactly 20 km/h", 15.0f, 1, 20.0f, false, ALMA_OUTFIT_WIND);
-    check_map("not windy at 19 km/h", 15.0f, 1, 19.0f, false, ALMA_OUTFIT_NONE);
+    check_map("wind is an overlay, not an outfit: 15C wind 35", 15.0f, 1, 35.0f, false, ALMA_OUTFIT_NONE);
+    check_map("cold stays cold when windy", 9.0f, 3, 40.0f, false, ALMA_OUTFIT_COLD);
+    if (!alma_weather_windy(20.0f) || alma_weather_windy(19.9f)) { printf("FAIL windy threshold\n"); s_failures++; }
+    s_checks++;
     check_map("night, 15C code 1 wind 5", 15.0f, 1, 5.0f, true, ALMA_OUTFIT_NIGHT);
     check_map("none, 15C code 2 day", 15.0f, 2, 5.0f, false, ALMA_OUTFIT_NONE);
     check_map("none, 18C code 0 day", 18.0f, 0, 5.0f, false, ALMA_OUTFIT_NONE);
@@ -150,10 +151,10 @@ int main(void)
         "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
         "{\"temperature_2m\":27.0,\"weather_code\":0,\"wind_speed_10m\":5.0}}",
         ALMA_OUTFIT_SUN);
-    check_parse_maps("live shape, wind 15C code 1 wind 35",
+    check_parse_maps("live shape, 15C wind 35 (wind is an overlay: no outfit)",
         "{\"current_units\":{\"temperature_2m\":\"\xC2\xB0""C\"},\"current\":"
         "{\"temperature_2m\":15.0,\"weather_code\":1,\"wind_speed_10m\":35.0}}",
-        ALMA_OUTFIT_WIND);
+        ALMA_OUTFIT_NONE);
 
     /* Parser: numeric edge cases. */
     check_parse("integer values (no decimals)",

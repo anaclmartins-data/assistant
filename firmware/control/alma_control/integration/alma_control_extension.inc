@@ -23,6 +23,7 @@ extern "C" {
 #include "alma_battery.h"
 #include "alma_diag.h"
 #include "alma_intentions.h"
+#include "alma_learn.h"
 #include "alma_location.h"
 #include "alma_pet.h"
 #include "alma_pomodoro.h"
@@ -94,6 +95,11 @@ void fill_status(cJSON *payload)
     cJSON_AddBoolToObject(payload, "pomodoro_paused", alma_pomodoro_paused());
     cJSON_AddNumberToObject(payload, "pomodoro_remaining_s", (double)alma_pomodoro_remaining_s());
     cJSON_AddNumberToObject(payload, "pomodoro_focus_done", (double)alma_pomodoro_focus_done());
+    cJSON_AddStringToObject(payload, "learn_state", alma_learn_state_name(alma_learn_state()));
+    cJSON_AddNumberToObject(payload, "learn_mode", (double)alma_learn_mode());
+    cJSON_AddNumberToObject(payload, "learn_level", (double)alma_learn_level());
+    cJSON_AddStringToObject(payload, "learn_level_name", alma_learn_level_name(alma_learn_level()));
+    cJSON_AddNumberToObject(payload, "learn_sessions", (double)alma_learn_sessions());
     char location[160];
     alma_location_status(location, sizeof(location));
     cJSON_AddStringToObject(payload, "location", location);
@@ -146,6 +152,9 @@ void fill_status(cJSON *payload)
     s.pomodoro_remaining_s = alma_pomodoro_remaining_s();
     s.pomodoro_focus_done = alma_pomodoro_focus_done();
     s.location = location;
+    s.learn_state = alma_learn_state_name(alma_learn_state());
+    s.learn_level = alma_learn_level_name(alma_learn_level());
+    s.learn_sessions = alma_learn_sessions();
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -210,6 +219,11 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_POMODORO_CLOSE: return "alma_pomodoro=close";
     case ALMA_DIAG_LOCATION_STATUS: return "alma_location?";
     case ALMA_DIAG_LOCATION_REFRESH: return "alma_location=refresh";
+    case ALMA_DIAG_LEARN_STATUS: return "alma_learn?";
+    case ALMA_DIAG_LEARN_OPEN: return "alma_learn=open";
+    case ALMA_DIAG_LEARN_CLOSE: return "alma_learn=close";
+    case ALMA_DIAG_LEARN_DONE: return "alma_learn=done";
+    case ALMA_DIAG_LEARN_LEVEL: return "alma_learn=level:N";
     default: return "none";
     }
 }
@@ -320,6 +334,13 @@ static bool alma_invoke(const char *command, cJSON *params,
             break;
         case ALMA_DIAG_LOCATION_STATUS: case ALMA_DIAG_LOCATION_REFRESH:
             handled = alma_location_console(line);
+            break;
+        case ALMA_DIAG_LEARN_STATUS: case ALMA_DIAG_LEARN_OPEN:
+        case ALMA_DIAG_LEARN_CLOSE: case ALMA_DIAG_LEARN_DONE:
+        case ALMA_DIAG_LEARN_LEVEL:
+            // Panel/level/session-done only: no console line starts a
+            // call, so the microphone can never be opened remotely.
+            handled = alma_learn_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:
             // No console handler: the fresh status below already carries

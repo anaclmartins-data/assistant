@@ -77,7 +77,7 @@ index 4fe79ec..65612d7 100644
      /* What "charged" is for Display > Sleep when charged
       * (muse_charged.h): MUSE_CHARGED_DONE where read_power fills charge_done
 diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
-index b5a9d44..3eb799f 100644
+index b5a9d44..d92a2b6 100644
 --- a/esp32/components/muse/muse_settings_ui.c
 +++ b/esp32/components/muse/muse_settings_ui.c
 @@ -244,6 +244,7 @@ static lv_obj_t *s_weather, *s_weatherxm;
@@ -106,7 +106,7 @@ index b5a9d44..3eb799f 100644
  #if CONFIG_MUSE_UI_THEME
                                   &s_appearance,
  #endif
-@@ -2414,6 +2415,84 @@ static void build_pass_lock_page(lv_obj_t *tile)
+@@ -2414,6 +2415,97 @@ static void build_pass_lock_page(lv_obj_t *tile)
  /* ---------- About ---------- */
  
  static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
@@ -188,10 +188,23 @@ index b5a9d44..3eb799f 100644
 +    note(list, "Auto follows the weather. A picked outfit stays until you choose Auto again.");
 +    tick_outfit();
 +}
++/* Alma: Learn English (main/alma_learn.c). The home-menu row opens
++ * the mode panel on the face (Conversation / Pronunciation / Word
++ * traps / Listening, level selector, phrase to say, Start call);
++ * the row's value shows the level and finished sessions. */
++extern bool alma_learn_open_ui(void);
++extern void alma_learn_menu_value_now(char *buf, size_t cap);
++static lv_obj_t *s_home_learn;
++static void on_learn(lv_event_t *e)
++{
++    (void)e;
++    alma_learn_open_ui();
++    muse_ui_show_face();
++}
  static const char *about_hint(void)
  {
      return muse_settings_developer() ? "Muse Gadgets. Developer mode is on." : "Muse Gadgets. Tap FW five times for developer mode.";
-@@ -2431,6 +2510,8 @@ static void build_about_page(lv_obj_t *tile)
+@@ -2431,6 +2523,8 @@ static void build_about_page(lv_obj_t *tile)
      lv_obj_add_event_cb(lv_obj_get_parent(s_about_fw), on_about_fw, LV_EVENT_CLICKED, NULL);
      s_about_id = info_row(list, "ID");
      s_about_reset = info_row(list, "Last reset");
@@ -200,7 +213,7 @@ index b5a9d44..3eb799f 100644
      s_about_note = note(list, about_hint());
      s_fw_taps = 0;
  }
-@@ -2443,6 +2524,11 @@ static void tick_about(void)
+@@ -2443,6 +2537,11 @@ static void tick_about(void)
      muse_ble_status(&b);
      set_text(s_about_id, b.name);
      set_text(s_about_reset, muse_settings_ui_last_reset());
@@ -212,7 +225,7 @@ index b5a9d44..3eb799f 100644
      /* The tap counter goes back to the hint once the taps stop. */
      if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
          s_fw_taps = 0;
-@@ -3459,6 +3545,7 @@ static const page_t FACE = { &s_facep, build_face_page, NULL };
+@@ -3459,6 +3558,7 @@ static const page_t FACE = { &s_facep, build_face_page, NULL };
  static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
  static const page_t TALK = { &s_talk, build_talk_page, NULL };
  static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
@@ -220,32 +233,34 @@ index b5a9d44..3eb799f 100644
  #if CONFIG_MUSE_BOARD_WXM_WG1200
  static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
  static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
-@@ -3502,8 +3589,9 @@ static void on_apps_sw(lv_event_t *e)
+@@ -3502,8 +3602,10 @@ static void on_apps_sw(lv_event_t *e)
  #endif
  
  /* The rows in this order, each left out when the board lacks it:
 - * Live call, Sound, Display, Talk, Battery, Bluetooth, Wi-Fi, Muse, About,
 - * Power off, Developer. Sound is left out with no speaker and no mic
-+ * Live call, Pomodoro / Spinner / Outfit (Alma), Sound, Display, Talk,
++ * Live call, Pomodoro / Spinner / Outfit / Learn English (Alma),
++ * Sound, Display, Talk,
 + * Battery, Bluetooth, Wi-Fi, Muse, About, Power off, Developer. Sound
 + * is left out with no speaker and no mic
   * (screen_only(): the brightness is on Display); with CONFIG_MUSE_APP_VIEW,
   * Run apps and Apps follow Muse. */
  static void build_home(lv_obj_t *tile)
-@@ -3519,6 +3607,12 @@ static void build_home(lv_obj_t *tile)
+@@ -3519,6 +3621,13 @@ static void build_home(lv_obj_t *tile)
          icon_row(list, MUSE_ICON_CALL, "Live call", &s_home_call, on_call, NULL);
      }
  #endif
 +    /* Alma: her own rows together, near the top — features, not
-+     * settings. Pomodoro and Spinner open on the face; Outfit opens
-+     * its picker list. */
++     * settings. Pomodoro, Spinner and Learn English open on the
++     * face; Outfit opens its picker list. */
 +    row(list, LV_SYMBOL_REFRESH, "Pomodoro", &s_home_pomodoro, on_pomodoro, NULL);
 +    row(list, LV_SYMBOL_LOOP, "Spinner", &s_home_spinner, on_spinner, NULL);
 +    row(list, LV_SYMBOL_IMAGE, "Outfit", &s_home_outfit, on_nav, (void *)&OUTFIT);
++    row(list, LV_SYMBOL_EDIT, "Learn English", &s_home_learn, on_learn, NULL);
      s_home_sound = NULL;
      if (!screen_only()) {
          icon_row(list, MUSE_ICON_VOLUME_UP, "Sound", &s_home_sound, on_nav, (void *)&SOUND);
-@@ -3683,7 +3777,29 @@ static void tick_home(void)
+@@ -3683,7 +3792,35 @@ static void tick_home(void)
          }
      }
  #endif
@@ -273,10 +288,16 @@ index b5a9d44..3eb799f 100644
 +                               obuf, sizeof(obuf));
 +        set_text(s_home_outfit, obuf);
 +    }
++    /* Alma: level + finished sessions on the Learn English row. */
++    if (s_home_learn) {
++        char lbuf[32];
++        alma_learn_menu_value_now(lbuf, sizeof(lbuf));
++        set_text(s_home_learn, lbuf);
++    }
      if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
          set_text(s_about, w.ip);
      } else {
-@@ -3820,6 +3936,8 @@ void muse_settings_ui_tick(bool visible)
+@@ -3820,6 +3957,8 @@ void muse_settings_ui_tick(bool visible)
          tick_battery();
      } else if (s_current == s_talk) {
          tick_talk();
@@ -320,10 +341,10 @@ index d3050f3..ec98c49 100644
  
  
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 8ea7608..d4ee34b 100644
+index 8ea7608..0e85a6d 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -38,6 +38,23 @@ set(GADGET_SRCS
+@@ -38,6 +38,24 @@ set(GADGET_SRCS
      "stack_monitor.c"
      "bug_report.c"
      "ota.c"
@@ -344,10 +365,11 @@ index 8ea7608..d4ee34b 100644
 +    "alma_pomodoro.c"
 +    "alma_outfit.c"
 +    "alma_location.c"
++    "alma_learn.c"
      "image_fetch.c"
      "session_image.c"
      "mg_face.c"
-@@ -72,6 +89,7 @@ set(GADGET_REQUIRES
+@@ -72,6 +90,7 @@ set(GADGET_REQUIRES
      esp_event
      esp_netif
      esp_http_client
@@ -355,7 +377,7 @@ index 8ea7608..d4ee34b 100644
      app_update
      bootloader_support   # otadata entries (commit_pending_image)
      esp_app_format
-@@ -221,6 +239,11 @@ idf_component_register(
+@@ -221,6 +240,11 @@ idf_component_register(
      REQUIRES ${GADGET_REQUIRES}
  )
  
@@ -368,10 +390,10 @@ index 8ea7608..d4ee34b 100644
  if(control_component)
      target_compile_definitions(${COMPONENT_LIB} PRIVATE
 diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
-index 1b75bc0..c483d66 100644
+index 1b75bc0..c8b0238 100644
 --- a/esp32/main/muse_glue.c
 +++ b/esp32/main/muse_glue.c
-@@ -48,6 +48,17 @@
+@@ -48,6 +48,18 @@
  #include "noise_control.h"
  #if CONFIG_GADGET_SDK_TOKEN_CONSOLE
  #include "sdk_token_console.h"
@@ -386,10 +408,11 @@ index 1b75bc0..c483d66 100644
 +extern void alma_spinner_init(void);
 +extern void alma_intentions_init(void);
 +extern void alma_pomodoro_init(void);
++extern void alma_learn_init(void);
  #endif
  #include "session_image.h"
  #include "mg_face.h"
-@@ -956,6 +967,17 @@ static bool console_line(const char *line) {
+@@ -956,6 +968,18 @@ static bool console_line(const char *line) {
  #endif
  
  void muse_glue_start(void) {
@@ -403,15 +426,16 @@ index 1b75bc0..c483d66 100644
 +    alma_spinner_init();  // Alma: fidget spinner game (alma_spinner.c) — after settings/pet
 +    alma_intentions_init(); // Alma: morning intentions mind coach (alma_intentions.c) — after rituals/spinner
 +    alma_pomodoro_init(); // Alma: Pomodoro timer (alma_pomodoro.c) — after settings/pet
++    alma_learn_init();    // Alma: Learn English panel (alma_learn.c) — after settings/pet
 +    alma_update_init();   // Alma: GitHub-release updater (alma_update.c)
      // The user's way into SAFE (muse_bootguard.h): the board's SAFE key
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..fd81cc7 100644
+index 3687f5d..55abd07 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -18,6 +18,17 @@
+@@ -18,6 +18,18 @@
  #include "muse_local_press.h"
  #include "muse_restart.h"
  #include "sdk_token_console.h"
@@ -426,10 +450,11 @@ index 3687f5d..fd81cc7 100644
 +extern bool alma_spinner_console(const char *line);
 +extern bool alma_pomodoro_console(const char *line);
 +extern bool alma_location_console(const char *line);
++extern bool alma_learn_console(const char *line);
  
  #include <stdio.h>
  #include <string.h>
-@@ -120,6 +131,17 @@ done:
+@@ -120,6 +132,18 @@ done:
  
  bool sdk_token_console_command(const char *line) {
      if (proxy_command(line)) return true;
@@ -443,6 +468,7 @@ index 3687f5d..fd81cc7 100644
 +    if (alma_spinner_console(line)) return true;   // Alma: >alma_spinner?|=open|=close|=spin:RPM|=reset-best
 +    if (alma_pomodoro_console(line)) return true;  // Alma: >alma_pomodoro?|=open|=close
 +    if (alma_location_console(line)) return true;  // Alma: >alma_location?|=refresh
++    if (alma_learn_console(line)) return true;     // Alma: >alma_learn?|=open|=close|=done|=level:0..6
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.

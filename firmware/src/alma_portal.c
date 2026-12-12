@@ -101,6 +101,11 @@ static const char PAGE[] =
     "<label>Pomodoro focus minutes (5-90)<input name=pomodoro_focus_min type=number min=5 max=90 value=%d></label>"
     "<label>Pomodoro break minutes (1-30)<input name=pomodoro_break_min type=number min=1 max=30 value=%d></label>"
     "<label>Pomodoro long break minutes, after 4 focus sessions (5-60)<input name=pomodoro_long_break_min type=number min=5 max=60 value=%d></label>"
+    "<label>Learn English level<select name=learn_level>"
+    "<option value=0%s>Automatic (Alma adapts to you)</option>"
+    "<option value=1%s>A1</option><option value=2%s>A2</option><option value=3%s>B1</option>"
+    "<option value=4%s>B2</option><option value=5%s>C1</option><option value=6%s>C2</option></select></label>"
+    "<p class=small>Learn English sessions finished: %d. Start one from the Learn English row on Alma's Settings menu.</p>"
     "<label>Portal PIN (4 digits, blank = keep current)<input name=pin type=password inputmode=numeric maxlength=4 value=''></label>"
     "<label><input type=checkbox name=clear_pin value=1> Remove the PIN</label>"
     "<input type=hidden name=auth_pin value='%s'>"
@@ -180,6 +185,10 @@ static esp_err_t get_root(httpd_req_t *req)
                      s.breathing_on ? sel : no, s.breathing_on ? no : sel,
                      s.journal_on ? sel : no, s.journal_on ? no : sel,
                      s.pomodoro_focus_min, s.pomodoro_break_min, s.pomodoro_long_break_min,
+                     s.learn_level == 0 ? sel : no, s.learn_level == 1 ? sel : no,
+                     s.learn_level == 2 ? sel : no, s.learn_level == 3 ? sel : no,
+                     s.learn_level == 4 ? sel : no, s.learn_level == 5 ? sel : no,
+                     s.learn_level == 6 ? sel : no, s.learn_sessions,
                      auth, auth, auth,
                      s.pin[0] ? "A PIN is set." : "No PIN is set — anyone on your Wi-Fi can open this page.");
     (void)n;
@@ -193,7 +202,7 @@ static esp_err_t get_api(httpd_req_t *req)
 {
     if (!pin_ok(req)) return send_text(req, 403, "application/json", "{\"error\":\"forbidden\"}");
     alma_settings_t s = alma_settings_get();
-    char json[896];
+    char json[1024];
     alma_settings_to_json(&s, json, sizeof(json));
     return send_text(req, 200, "application/json", json);
 }

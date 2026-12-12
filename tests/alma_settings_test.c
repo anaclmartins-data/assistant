@@ -342,8 +342,69 @@ int main(void)
           "v4 stored lat/lon discarded: auto + unset");
     CHECK(alma_settings_validate(&m4, err, sizeof(err)), "v4-migrated settings validate");
 
+    // --- Learn English (v7): defaults, v6 migration, validation, query.
+    CHECK(d.learn_level == 0, "default learn level Auto");
+    CHECK(d.learn_sessions == 0, "default learn sessions 0");
+    CHECK(m5.learn_level == 0 && m5.learn_sessions == 0,
+          "v5 migration gives learn fields their defaults");
+    CHECK(m4.learn_level == 0 && m4.learn_sessions == 0,
+          "v4 migration gives learn fields their defaults");
+    alma_settings_v6_t old6;
+    memset(&old6, 0, sizeof(old6));
+    old6.brightness = 70; old6.volume = 35; old6.sleep_timeout_s = 90;
+    old6.quiet_start = 22; old6.quiet_end = 7;
+    old6.lat = 37.1028f; old6.lon = -8.673f;   // manual override set in v6
+    old6.outfit_override = 2; old6.tap_gestures = true; old6.imu_wake_mg = 300;
+    snprintf(old6.pin, sizeof(old6.pin), "4321");
+    old6.rituals_on = true; old6.lullaby_on = false;
+    old6.wake_start = 6; old6.wake_end = 10;
+    old6.spinner_on = true; old6.spinner_sound = true;
+    old6.intentions_on = true; old6.breathing_on = true; old6.journal_on = false;
+    old6.pomodoro_focus_min = 40; old6.pomodoro_break_min = 8;
+    old6.pomodoro_long_break_min = 20;
+    old6.loc_mode = ALMA_LOC_MODE_MANUAL;
+    old6.loc_lat = 37.1028f; old6.loc_lon = -8.673f; old6.loc_at = 1797000000;
+    snprintf(old6.loc_city, sizeof(old6.loc_city), "Lagos");
+    snprintf(old6.loc_country, sizeof(old6.loc_country), "Portugal");
+    alma_settings_t m6;
+    CHECK(alma_settings_migrate_v6(&old6, &m6), "v6 migration succeeds");
+    CHECK(m6.brightness == 70 && m6.volume == 35 && m6.outfit_override == 2
+          && !strcmp(m6.pin, "4321"), "v6 migration keeps the older values");
+    CHECK(m6.pomodoro_focus_min == 40 && m6.pomodoro_break_min == 8
+          && m6.pomodoro_long_break_min == 20, "v6 migration keeps Pomodoro lengths");
+    CHECK(m6.loc_mode == ALMA_LOC_MODE_MANUAL && m6.lat > 37.1f && m6.lon < -8.6f,
+          "v6 migration keeps the manual location override");
+    CHECK(m6.loc_at == 1797000000 && !strcmp(m6.loc_city, "Lagos")
+          && !strcmp(m6.loc_country, "Portugal"),
+          "v6 migration keeps the detected location");
+    CHECK(m6.learn_level == 0 && m6.learn_sessions == 0,
+          "v6 migration gives learn fields their defaults");
+    CHECK(alma_settings_validate(&m6, err, sizeof(err)), "v6-migrated settings validate");
+    CHECK(!alma_settings_migrate_v6(NULL, &m6), "v6 migration rejects NULL");
+    bad = d; bad.learn_level = 7;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)) && strstr(err, "learn_level"),
+          "learn_level 7 rejected");
+    bad = d; bad.learn_level = -1;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)), "learn_level -1 rejected");
+    bad = d; bad.learn_sessions = -1;
+    CHECK(!alma_settings_validate(&bad, err, sizeof(err)) && strstr(err, "learn_sessions"),
+          "negative learn_sessions rejected");
+    bad = d; bad.learn_level = 99; bad.learn_sessions = 999999;
+    alma_settings_sanitise(&bad);
+    CHECK(bad.learn_level == 6 && bad.learn_sessions == 100000,
+          "sanitise clamps learn fields");
+    q = d;
+    CHECK(alma_settings_parse_query("learn_level=3", &q, err, sizeof(err))
+          && q.learn_level == 3, "query learn_level=3 (B1) parses");
+    q = d;
+    CHECK(!alma_settings_parse_query("learn_level=7", &q, err, sizeof(err))
+          && q.learn_level == 0, "query learn_level=7 rejected, untouched");
+    q = d;
+    CHECK(!alma_settings_parse_query("learn_level=banana", &q, err, sizeof(err)),
+          "query learn_level=banana rejected");
+
     // --- JSON never includes the PIN value.
-    char json[896];
+    char json[1024];
     alma_settings_t p = d;
     snprintf(p.pin, sizeof(p.pin), "1234");
     alma_settings_to_json(&p, json, sizeof(json));
@@ -361,6 +422,8 @@ int main(void)
     CHECK(strstr(json, "\"breathing\":true") != NULL, "JSON has breathing true");
     CHECK(strstr(json, "\"journal\":true") != NULL, "JSON has journal true");
     CHECK(strstr(json, "\"loc_mode\":\"auto\"") != NULL, "JSON has loc_mode auto");
+    CHECK(strstr(json, "\"learn_level\":0") != NULL, "JSON has learn_level 0");
+    CHECK(strstr(json, "\"learn_sessions\":0") != NULL, "JSON has learn_sessions 0");
     p.loc_lat = 37.1028f; p.loc_lon = -8.673f; p.loc_at = 1797000000;
     snprintf(p.loc_city, sizeof(p.loc_city), "Lagos");
     snprintf(p.loc_country, sizeof(p.loc_country), "Portugal");

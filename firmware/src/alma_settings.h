@@ -66,8 +66,15 @@
 //     lat/lon are discarded on migration (that era assumed a fixed
 //     location; Ana never set coordinates by hand): mode Auto,
 //     manual fields unset, nothing detected yet.
+//   learn_level / learn_sessions — Learn English (alma_learn.c).
+//     Version 7 appended these after the location fields, so a v6
+//     blob is a prefix of a v7 blob; alma_settings_migrate_v6()
+//     upgrades it the same way, preserving the location fields and
+//     any manual override exactly. learn_level 0 = Auto (Alma adapts
+//     to Ana), 1..6 = CEFR A1..C2; learn_sessions counts finished
+//     practice sessions (Muse reports each one, alma_learn=done).
 //
-// The pure part (defaults, validation, query-string parsing, JSON, v1..v5
+// The pure part (defaults, validation, query-string parsing, JSON, v1..v6
 // migration) is host-tested; the NVS load/save/apply part is ESP-only.
 #pragma once
 #include <stdbool.h>
@@ -75,7 +82,7 @@
 #include <stdint.h>
 
 #define ALMA_SETTINGS_MAGIC 0xA17E7701u
-#define ALMA_SETTINGS_VERSION 6
+#define ALMA_SETTINGS_VERSION 7
 
 // The v1 layout (foundations): every field up to and including pin, in
 // the same order. A stored v1 blob is magic + version 1 + this struct.
@@ -214,6 +221,40 @@ typedef struct {
     int64_t loc_at;       // epoch seconds of the detection, 0 = never/clock unset
     char loc_city[32];    // detected city, "" = none yet
     char loc_country[32]; // detected country, "" = none yet
+} alma_settings_v6_t;
+
+typedef struct {
+    int brightness;       // 10..100
+    int volume;           // 0..100
+    int sleep_timeout_s;  // 0 = never, else 1..3600 (SDK screen sleep)
+    int quiet_start;      // 0..23, default 22
+    int quiet_end;        // 0..23, default 7
+    float lat;            // -90..90 manual override, 0 with lon = unset
+    float lon;            // -180..180 manual override, 0 with lat = unset
+    int outfit_override;  // -1 = automatic, 0..6 = forced outfit
+    bool tap_gestures;    // default true
+    int imu_wake_mg;      // 100..1000, default 350
+    char pin[5];          // "" or exactly 4 digits, never logged
+    bool rituals_on;      // default true: goodnight/wake rituals run
+    bool lullaby_on;      // default true: lullaby before sleep (quiet)
+    int wake_start;       // 0..23, default 6 (gentle-wake window start)
+    int wake_end;         // 0..23, default 10 (gentle-wake window end)
+    bool spinner_on;      // default true: fidget spinner game available
+    bool spinner_sound;   // default true: tick sound while spinning
+    bool intentions_on;    // default true: morning intentions prompt after wake
+    bool breathing_on;    // default true: 2-minute breathing available
+    bool journal_on;      // default true: journal prompt shown with intentions
+    int pomodoro_focus_min;       // 5..90, default 25 (focus session)
+    int pomodoro_break_min;       // 1..30, default 5 (short break)
+    int pomodoro_long_break_min;  // 5..60, default 15 (after 4 focus sessions)
+    int loc_mode;         // ALMA_LOC_MODE_*, default Auto
+    float loc_lat;        // detected latitude (valid when loc_at/city set)
+    float loc_lon;        // detected longitude
+    int64_t loc_at;       // epoch seconds of the detection, 0 = never/clock unset
+    char loc_city[32];    // detected city, "" = none yet
+    char loc_country[32]; // detected country, "" = none yet
+    int learn_level;      // 0 = Auto (adapt), 1..6 = CEFR A1..C2, default Auto
+    int learn_sessions;   // finished Learn English sessions, default 0
 } alma_settings_t;
 
 // Upgrade a stored v1 blob to v2: v1 fields are kept as-is, the four
@@ -236,6 +277,11 @@ bool alma_settings_migrate_v4(const alma_settings_v4_t *old, alma_settings_t *ou
 // v1..v4 migrations. Every other value is preserved. False when old
 // is NULL.
 bool alma_settings_migrate_v5(const alma_settings_v5_t *old, alma_settings_t *out);
+// Upgrade a stored v6 blob to v7: every v6 field is kept exactly as
+// stored (location fields and any manual override included), the two
+// Learn English fields take their defaults (Auto, 0 sessions).
+// Returns false when old is NULL.
+bool alma_settings_migrate_v6(const alma_settings_v6_t *old, alma_settings_t *out);
 
 void alma_settings_defaults(alma_settings_t *s);
 // Strict check for portal/console input: false + a reason in err when any

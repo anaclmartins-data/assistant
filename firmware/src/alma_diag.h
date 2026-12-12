@@ -18,7 +18,10 @@
 // alma_settings?, alma_portal?, alma_ritual?|=goodnight|=wake|=skip,
 // alma_spinner?|=open|=close|=spin:RPM|=reset-best,
 // alma_intentions?|=open|=close|=breathe|=done|=tick:1..3,
-// alma_pomodoro?|=open|=close, alma_location?|=refresh.
+// alma_pomodoro?|=open|=close, alma_location?|=refresh,
+// alma_learn?|=open|=close|=done|=level:0..6. There is deliberately
+// no alma_learn start line: a live call (and the microphone) is only
+// ever started by a physical tap on the Learn English panel.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -66,6 +69,11 @@ typedef enum {
     ALMA_DIAG_POMODORO_CLOSE,  // "alma_pomodoro=close"
     ALMA_DIAG_LOCATION_STATUS, // "alma_location?"
     ALMA_DIAG_LOCATION_REFRESH,// "alma_location=refresh"
+    ALMA_DIAG_LEARN_STATUS,    // "alma_learn?"
+    ALMA_DIAG_LEARN_OPEN,      // "alma_learn=open" (panel only, never a call)
+    ALMA_DIAG_LEARN_CLOSE,     // "alma_learn=close"
+    ALMA_DIAG_LEARN_DONE,      // "alma_learn=done" (a session finished)
+    ALMA_DIAG_LEARN_LEVEL,     // "alma_learn=level:N" (N 0..6), in *outfit
 } alma_diag_action_t;
 
 // The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
@@ -73,8 +81,9 @@ typedef enum {
 #define ALMA_DIAG_SPINNER_MAX_RPM 1719
 
 // Parse one remote console line. Returns the action, or ALMA_DIAG_NONE.
-// *outfit is set only for ALMA_DIAG_PET_OUTFIT (the outfit number) and
-// ALMA_DIAG_SPINNER_SPIN (the RPM). Exact match only: trailing spaces,
+// *outfit is set only for ALMA_DIAG_PET_OUTFIT (the outfit number),
+// ALMA_DIAG_SPINNER_SPIN (the RPM), ALMA_DIAG_INTENT_TICK (the slot)
+// and ALMA_DIAG_LEARN_LEVEL (the level). Exact match only: trailing spaces,
 // extra words or a different number format are refused.
 alma_diag_action_t alma_diag_parse(const char *line, int *outfit);
 
@@ -115,6 +124,9 @@ typedef struct {
     int pomodoro_remaining_s;  // seconds left in the Pomodoro phase (0 = idle)
     int pomodoro_focus_done;   // focus sessions done in this set (0..4)
     const char *location;      // e.g. "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)", or NULL
+    const char *learn_state;   // "closed" / "modes" / "say", or NULL = closed
+    const char *learn_level;   // "Auto" / "A1".."C2", or NULL = Auto
+    int learn_sessions;        // finished Learn English sessions
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

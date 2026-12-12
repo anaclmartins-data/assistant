@@ -4,7 +4,7 @@ Only paste these after the Alma prompt (`alma-prompt.md`) is done and tested on 
 
 Hardware and rules are the same as in the Alma prompt: Waveshare ESP32-S3-Touch-AMOLED-1.8 V2, SDK target `s3-18`, official Muse Gadget SDK, reuse the SDK wherever possible, never expose or commit tokens, preserve USB recovery, work incrementally, implement the smallest working solution, test on the device, commit working changes to Git, maintain `CLAUDE.md`.
 
-Alma: girl water drop, translucent light-blue, big black eyes with eyelashes, blush cheeks, gentle smile, tiny pink bow, teardrop point always visible. Friend and personal assistant first. No tutoring, no lessons.
+Alma: girl water drop, translucent light-blue, big black eyes with eyelashes, blush cheeks, gentle smile, tiny pink bow, teardrop point always visible. Friend and personal assistant first. No tutoring, no lessons outside the Learn English menu option Ana opens herself (`prompts/alma-english-learning.md`).
 
 ---
 

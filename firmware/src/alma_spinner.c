@@ -216,6 +216,7 @@ bool alma_spinner_long_press(int64_t held_ms, int moved_px)
  * ESP-IDF glue: LVGL panel, tick sound, NVS best, reward, console.
  * ------------------------------------------------------------------------- */
 #include "alma_pet.h"
+#include "alma_learn.h"
 #include "alma_pomodoro.h"
 #include "alma_settings.h"
 #include "alma_spinner.h"
@@ -543,6 +544,7 @@ bool alma_spinner_open_ui(void)
     alma_pet_get(&v);
     if (v.sleeping) return false;      // she is asleep: no games
     if (alma_pomodoro_is_open()) return false;  // the timer panel owns the face
+    if (alma_learn_is_open()) return false;     // the Learn English panel owns the face
     if (!alma_spinner_open(&s_sp)) return false;
     lv_async_call(open_async_cb, NULL);   // panel built on the LVGL task
     return true;

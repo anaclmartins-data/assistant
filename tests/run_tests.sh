@@ -44,8 +44,11 @@ run "intentions (morning prompt + ticks + breathing + lines)" \
 run "outfit (choice names + weather arbitration + picker state)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_outfit_test.c -o /tmp/alma_outfit_test && /tmp/alma_outfit_test'
 
-run "pomodoro (timer cycle + long break + pause/cancel + settings v6)" \
+run "pomodoro (timer cycle + long break + pause/cancel + settings v7)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_pomodoro_test.c -o /tmp/alma_pomodoro_test && /tmp/alma_pomodoro_test'
+
+run "learn English (modes + phrases + level + panel state)" \
+    bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_learn_test.c -o /tmp/alma_learn_test && /tmp/alma_learn_test'
 
 run "location (geo parse + fallback chain + URL + retry)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_location_test.c -o /tmp/alma_location_test && /tmp/alma_location_test'

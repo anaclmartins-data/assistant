@@ -48,6 +48,17 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (exact(line, "alma_pomodoro=close")) return ALMA_DIAG_POMODORO_CLOSE;
     if (exact(line, "alma_location?")) return ALMA_DIAG_LOCATION_STATUS;
     if (exact(line, "alma_location=refresh")) return ALMA_DIAG_LOCATION_REFRESH;
+    if (exact(line, "alma_learn?")) return ALMA_DIAG_LEARN_STATUS;
+    if (exact(line, "alma_learn=open")) return ALMA_DIAG_LEARN_OPEN;
+    if (exact(line, "alma_learn=close")) return ALMA_DIAG_LEARN_CLOSE;
+    if (exact(line, "alma_learn=done")) return ALMA_DIAG_LEARN_DONE;
+    // "alma_learn=level:N" — exactly one digit, 0..6, nothing after it.
+    const char lv[] = "alma_learn=level:";
+    size_t ln = sizeof(lv) - 1;
+    if (strncmp(line, lv, ln) == 0 && line[ln] >= '0' && line[ln] <= '6' && line[ln + 1] == '\0') {
+        if (outfit) *outfit = line[ln] - '0';
+        return ALMA_DIAG_LEARN_LEVEL;
+    }
     // "alma_intentions=tick:N" — exactly one digit, 1..3, nothing after it.
     const char ti[] = "alma_intentions=tick:";
     size_t tn = sizeof(ti) - 1;
@@ -134,6 +145,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "spinner best %u rpm %s\n"
              "intentions %s %d/3 ticks\n"
              "pomodoro %s\n"
+             "learn %s level %s sessions %d\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
              "location %s\n"
@@ -155,6 +167,8 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              (unsigned)s->spinner_best_rpm, s->spinner_open ? "(open)" : "(closed)",
              s->intentions_state ? s->intentions_state : "idle", s->intentions_ticks,
              pomodoro_line,
+             s->learn_state ? s->learn_state : "closed",
+             s->learn_level ? s->learn_level : "Auto", s->learn_sessions,
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,

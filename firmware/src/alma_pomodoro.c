@@ -133,6 +133,7 @@ int64_t alma_pomodoro_remaining_ms(const alma_pomodoro_t *p, int64_t now_ms)
 /* ---------------------------------------------------------------------------
  * ESP-IDF glue: esp_timer engine, LVGL panel, chirp, reward, console.
  * ------------------------------------------------------------------------- */
+#include "alma_learn.h"
 #include "alma_pet.h"
 #include "alma_settings.h"
 #include "esp_log.h"
@@ -359,6 +360,7 @@ static void close_async_cb(void *arg)
 bool alma_pomodoro_open_ui(void)
 {
     if (!s_face) return false;
+    if (alma_learn_is_open()) return false;  // the Learn English panel owns the face
     taskENTER_CRITICAL(&s_lock);
     // One tap to start: opening while idle begins the first focus.
     // Opening while running just brings the panel back.

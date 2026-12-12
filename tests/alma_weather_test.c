@@ -62,20 +62,50 @@ static void check_parse_maps(const char *name, const char *json, alma_outfit_t w
     }
 }
 
+static void check_sky(void)
+{
+    struct { int code; bool night; bool shades; int clouds; } T[] = {
+        { 0, false, true, 0 }, { 1, false, true, 0 }, { 0, true, false, 0 }, { 2, false, false, 1 },
+        { 3, false, false, 2 }, { 45, false, false, 2 }, { 48, true, false, 2 }, { 61, false, false, 0 },
+        { 71, false, false, 0 }, { 95, false, false, 0 },
+    };
+    for (unsigned i = 0; i < sizeof(T) / sizeof(T[0]); i++) {
+        s_checks += 2;
+        if (alma_weather_shades(T[i].code, T[i].night) != T[i].shades) {
+            printf("FAIL shades code %d night %d\n", T[i].code, T[i].night);
+            s_failures++;
+        }
+        if (alma_weather_clouds(T[i].code) != T[i].clouds) {
+            printf("FAIL clouds code %d\n", T[i].code);
+            s_failures++;
+        }
+    }
+    /* Cold and sunny: the cold outfit stays, the shades go on top. */
+    s_checks++;
+    if (alma_weather_outfit(9.0f, 0, 5.0f, false) != ALMA_OUTFIT_COLD || !alma_weather_shades(0, false)) {
+        printf("FAIL cold+sunny\n");
+        s_failures++;
+    }
+}
+
 int main(void)
 {
+    check_sky();
     /* Mapping: first match wins (snow > rain > cold > sun > wind > night > none). */
     check_map("rain, 12C code 61", 12.0f, 61, 10.0f, false, ALMA_OUTFIT_RAIN);
     check_map("rain, drizzle 51", 14.0f, 51, 5.0f, false, ALMA_OUTFIT_RAIN);
     check_map("snow, -1C code 71", -1.0f, 71, 5.0f, false, ALMA_OUTFIT_SNOW);
     check_map("snow beats cold, -2C code 73", -2.0f, 73, 5.0f, false, ALMA_OUTFIT_SNOW);
     check_map("cold, 9.4C overcast code 3 (London now)", 9.4f, 3, 9.4f, false, ALMA_OUTFIT_COLD);
-    check_map("cold, exactly 10C", 10.0f, 2, 5.0f, false, ALMA_OUTFIT_COLD);
+    check_map("cold, 14.9C", 14.9f, 2, 5.0f, false, ALMA_OUTFIT_COLD);
+    check_map("cold, 12C clear (sunny Lagos winter day)", 12.0f, 0, 5.0f, false, ALMA_OUTFIT_COLD);
+    check_map("not cold at exactly 15C", 15.0f, 2, 5.0f, false, ALMA_OUTFIT_NONE);
     check_map("rain beats cold, 5C code 63", 5.0f, 63, 5.0f, false, ALMA_OUTFIT_RAIN);
     check_map("sun, 27C clear code 0", 27.0f, 0, 5.0f, false, ALMA_OUTFIT_SUN);
     check_map("sun needs clear, 27C code 2 is not sun", 27.0f, 2, 5.0f, false, ALMA_OUTFIT_NONE);
     check_map("wind, 15C code 1 wind 35", 15.0f, 1, 35.0f, false, ALMA_OUTFIT_WIND);
-    check_map("wind, exactly 30 km/h", 15.0f, 1, 30.0f, false, ALMA_OUTFIT_WIND);
+    check_map("wind, exactly 20 km/h", 15.0f, 1, 20.0f, false, ALMA_OUTFIT_WIND);
+    check_map("not windy at 19 km/h", 15.0f, 1, 19.0f, false, ALMA_OUTFIT_NONE);
     check_map("night, 15C code 1 wind 5", 15.0f, 1, 5.0f, true, ALMA_OUTFIT_NIGHT);
     check_map("none, 15C code 2 day", 15.0f, 2, 5.0f, false, ALMA_OUTFIT_NONE);
     check_map("none, 18C code 0 day", 18.0f, 0, 5.0f, false, ALMA_OUTFIT_NONE);

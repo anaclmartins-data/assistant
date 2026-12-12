@@ -44,8 +44,8 @@ account, no paid service:
 - Tiny hand parser (no new JSON library) reads `temperature_2m`,
   `weather_code`, `wind_speed_10m` from the `current` object.
 - Mapping, first match wins: snow codes 71/73/75/77/85/86 -> snow;
-  rain codes 51/53/55/61/63/65/80/81/82/95 -> rain; temp <= 10 C -> cold;
-  temp >= 25 C and code 0/1 -> sun; wind >= 30 km/h -> wind; quiet
+  rain codes 51/53/55/61/63/65/80/81/82/95 -> rain; temp < 15 C -> cold;
+  temp >= 25 C and code 0/1 -> sun; wind >= 20 km/h -> wind; quiet
   hours 22:00-07:00 -> night; otherwise none.
 - `alma_pet_set_outfit()` is called only when the outfit actually
   changes. Sleeping already forces the night outfit in `alma_pet.c`, so

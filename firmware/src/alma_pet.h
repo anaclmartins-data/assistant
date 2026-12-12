@@ -23,7 +23,9 @@ void alma_pet_feed(void);
 void alma_pet_pet(void);                 // a tap on Alma
 void alma_pet_play_reward(int happy_delta, int energy_delta);  // game reward: bounded, clamped, saved
 void alma_pet_set_sleeping(bool sleeping);
-void alma_pet_set_outfit(alma_outfit_t o);   // weather (Prompt/Task 2)
+void alma_pet_set_outfit(alma_outfit_t o);   // weather (Prompt/Task 2); also clears the shades
+void alma_pet_set_clouds(int amount);        // weather: background clouds 0 none, 1 partly, 2 overcast (runtime only)
+void alma_pet_set_shades(bool on);           // weather: sunglasses over the outfit (runtime only, not saved)
 bool alma_pet_quiet_hours(void);         // 22:00-07:00 by the phone-synced clock (false if the clock is unknown)
 const char *alma_stage_name(int stage);
 const char *alma_mood_name(alma_mood_t m);

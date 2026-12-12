@@ -23,3 +23,7 @@ striped red scarf. Snow: navy beanie + white scarf + snowfall. Wind: gust streak
 (tinted by the mode accent) + z's (never drawn above the screen).
 Check without hardware: compile the file with the SDK's `tools/muse/preview.c`-style harness and count out-of-grid `px()` writes
 per outfit/mode/tumble/plug (0 required).
+
+## Sky overlays (2026-12-12)
+`alma_set_shades(on)`: sunglasses over any outfit (not night) when the weather is clear by day; `alma_set_clouds(0|1|2)`: drifting pixel clouds behind her
+(partly cloudy = 2 clouds, overcast/fog = 4). Both are runtime-only, set by the weather fetch through `alma_pet_set_shades/clouds`; a manual outfit pick clears the shades.

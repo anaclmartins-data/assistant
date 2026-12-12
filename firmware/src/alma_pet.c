@@ -23,6 +23,10 @@ static const char *TAG = "alma.pet";
 
 // The avatar (Muse's drawing) provides this once it has outfits and moods; absent before that.
 extern void alma_set_look(int outfit, int mood) __attribute__((weak));
+extern void alma_set_shades(int on) __attribute__((weak));
+extern void alma_set_clouds(int amount) __attribute__((weak));
+static volatile uint8_t s_clouds;
+static volatile uint8_t s_shades;   // runtime only: the weather sets it again after every fetch
 
 #define MAGIC 0xA1AA0001u
 #define SAVE_EVERY_MIN 5
@@ -103,6 +107,8 @@ static void push_look(void) {
     b = s_b;
     taskEXIT_CRITICAL(&s_lock);
     int outfit = b.sleeping ? ALMA_OUTFIT_NIGHT : b.outfit;
+    if (alma_set_shades) alma_set_shades(s_shades && !b.sleeping);
+    if (alma_set_clouds) alma_set_clouds(b.sleeping ? 0 : s_clouds);
     alma_set_look(outfit, (int)mood_of(&b));
 }
 
@@ -266,7 +272,21 @@ void alma_pet_set_outfit(alma_outfit_t o) {
     taskENTER_CRITICAL(&s_lock);
     s_b.outfit = (uint8_t)o;
     taskEXIT_CRITICAL(&s_lock);
+    s_shades = 0;   // a new outfit pick; the weather puts the shades back if the sky is clear
     touch_state();
+    push_look();
+}
+
+void alma_pet_set_clouds(int amount) {
+    uint8_t a = (amount < 0 || amount > 2) ? 0 : (uint8_t)amount;
+    if (s_clouds == a) return;
+    s_clouds = a;
+    push_look();
+}
+
+void alma_pet_set_shades(bool on) {
+    if (s_shades == (on ? 1 : 0)) return;
+    s_shades = on ? 1 : 0;
     push_look();
 }
 

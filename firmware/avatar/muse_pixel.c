@@ -110,8 +110,15 @@ enum {
 
 /* alma_set_look() just stores two ints; render reads them each frame. */
 static volatile int s_alma_outfit;
+static volatile int s_alma_shades;
+static volatile int s_alma_clouds;
 static volatile int s_alma_mood;
 static bool s_sick_tint;
+
+/* Sunglasses over any outfit (clear sunny day); the night look ignores them. */
+void alma_set_shades(int on) { s_alma_shades = on ? 1 : 0; }
+/* Background clouds for a cloudy day: 0 none, 1 partly cloudy, 2 overcast. */
+void alma_set_clouds(int amount) { s_alma_clouds = (amount < 0 || amount > 2) ? 0 : amount; }
 
 void alma_set_look(int outfit, int mood)
 {
@@ -1448,6 +1455,35 @@ static void draw_wind(const avatar_t *j, float t)
     }
 }
 
+/* Cloudy sky: soft pixel clouds drifting slowly left to right BEHIND her
+ * (drawn before the body), kept to the upper part of the screen. */
+static void draw_clouds(float t, int amount)
+{
+    static const char *const CLOUD[] = {
+        "....####......",
+        "..########.##.",
+        ".############.",
+        "##############",
+        ".############.",
+    };
+    static const struct { uint8_t y; uint8_t speed; uint8_t phase; } C[4] = {
+        { 3, 5, 10 }, { 17, 3, 40 }, { 29, 4, 25 }, { 9, 2, 55 },
+    };
+    int n = amount >= 2 ? 4 : 2;
+    for (int i = 0; i < n; i++) {
+        int span = W + 14;
+        int x = (int)fmodf(t * (float)C[i].speed + (float)C[i].phase, (float)span) - 14;
+        for (int r = 0; r < 5; r++) {
+            for (int c = 0; CLOUD[r][c]; c++) {
+                if (CLOUD[r][c] != '#') {
+                    continue;
+                }
+                px(x + c, C[i].y + r, r == 0 ? C_BL : (r == 4 ? C_BD : C_OUT2));
+            }
+        }
+    }
+}
+
 /* Hungry: a small bowl beside her feet. */
 static void draw_bowl(const avatar_t *j)
 {
@@ -1523,6 +1559,9 @@ static void draw_alma_look(const avatar_t *j, float eye_y, float eye_dx, float t
         break;
     default:
         break;
+    }
+    if (s_alma_shades && outfit != ALMA_OUTFIT_SUN && outfit != ALMA_OUTFIT_NIGHT) {
+        draw_sunglasses(j, eye_y, eye_dx);   /* clear daytime sky: shades over any outfit */
     }
     if (!idle) {
         return;
@@ -1728,6 +1767,9 @@ void muse_pixel_render(const muse_pose_t *p)
     float aura_r = 29.0f + level * 4.0f + sinf(t * 1.5f) * 1.0f;
     float aura_s = (0.75f * boot + level * 0.4f) * fade;
     draw_aura(j.cx, j.cy - 3, aura_r, aura_s);
+    if (s_alma_clouds) {
+        draw_clouds(t, s_alma_clouds);
+    }
     if (mode == MUSE_MODE_LISTENING) {
         draw_rings(j.cx, j.fy + 2, t, level, 0.9f);
     } else if (mode == MUSE_MODE_SPEAKING) {

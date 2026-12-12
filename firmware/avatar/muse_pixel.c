@@ -1102,126 +1102,327 @@ static void draw_alert(int x, int y)
  * Alma looks: outfits and mood props, via alma_set_look()
  * ------------------------------------------------------------------------- */
 
-/* Rain: yellow hood framing the face, yellow cape at the sides, and a
- * little umbrella above her, offset right so the point and bow stay
- * visible below its left edge. The umbrella handle leans by her side. */
-static void draw_rain(const avatar_t *j, float eye_y)
-{
-    int cx = iround(j->cx);
-    int top = iround(j->cy - j->b);
-    int ey = iround(eye_y);
-    for (int x = cx - 9; x <= cx + 9; x++) {
-        px(x, ey - 7, C_YEL);
-    }
-    for (int y = ey - 6; y <= ey + 2; y++) {
-        px(cx - 10, y, C_YEL);
-        px(cx + 10, y, C_YEL);
-    }
-    for (int y = iround(j->fy) + 6; y <= iround(j->cy + j->b) - 4; y++) {
-        px(cx - 12, y, C_YEL);
-        px(cx + 12, y, C_YEL);
-    }
-    static const char *const UMB[] = { ".#########.", "###########", "#.#.#.#.#.#" };
-    stamp(UMB, 3, cx - 3, top - 10, C_YEL, C_YEL);
-    for (int y = top - 7; y <= top + 6; y++) {
-        px(cx + 11, y, C_OUT);
-    }
-    px(cx + 10, top + 7, C_OUT);
-}
+/* ---- outfit helpers --------------------------------------------------
+ * Every outfit is fitted to her real silhouette (s_mask, filled by
+ * draw_avatar) instead of fixed offsets, and nothing sits above the bow:
+ * hats hug the dome from the row under the bow down to the brow, so a hop
+ * or a stretch can never push an outfit off the top of the screen. */
 
-/* Sun: straw hat tilted to the right of the bow, then sunglasses. */
-static void draw_sun(const avatar_t *j, float eye_y, float eye_dx)
+static bool body_span(int y, int *xl, int *xr)
 {
-    int cx = iround(j->cx);
-    int top = iround(j->cy - j->b);
-    static const char *const HAT[] = { "..####..", ".######.", "########" };
-    stamp(HAT, 3, cx, top - 1, C_YEL, C_YEL);
-    int ey = iround(eye_y);
-    int x0 = iround(j->fx - eye_dx) - 3, x1 = iround(j->fx + eye_dx) + 3;
-    for (int x = x0; x <= x1; x++) {
-        for (int y = ey - 2; y <= ey + 1; y++) {
-            px(x, y, C_IRIS);
+    if (y < 0 || y >= H) {
+        return false;
+    }
+    int l = -1, r = -1;
+    for (int x = 0; x < W; x++) {
+        uint8_t m = s_mask[y * W + x];
+        if (m == M_BODY || m == M_FACE) {
+            if (l < 0) {
+                l = x;
+            }
+            r = x;
         }
     }
-    px(x0 + 1, ey - 1, C_SHINE);
-    px(x1 - 1, ey - 1, C_SHINE);
+    if (l < 0) {
+        return false;
+    }
+    *xl = l;
+    *xr = r;
+    return true;
 }
 
-/* Cold: red coat recolouring the lower body, plus a red scarf at the
- * neck with a tail hanging down on her right. */
-static void draw_cold(const avatar_t *j, float eye_y)
+static void hline(int y, int x0, int x1, uint8_t c)
 {
-    int cx = iround(j->cx);
+    for (int x = x0; x <= x1; x++) {
+        px(x, y, c);
+    }
+}
+
+static bool in_body(int x, int y)
+{
+    if (x < 0 || x >= W || y < 0 || y >= H) {
+        return false;
+    }
+    uint8_t m = s_mask[y * W + x];
+    return m == M_BODY || m == M_FACE;
+}
+
+/* Body pixel that is not on the silhouette outline (clothes paint on these only). */
+static bool body_inner(int x, int y)
+{
+    return x >= 1 && x < W - 1 && y >= 1 && y < H - 1 && s_mask[y * W + x] == M_BODY &&
+           in_body(x - 1, y) && in_body(x + 1, y) && in_body(x, y - 1) && in_body(x, y + 1);
+}
+
+/* Rows [y0, y1] following the silhouette, grown by `grow` each side, with
+ * a dark outline on both ends. `rib` > 0 shades every rib-th column in c2. */
+static void wrap_rows(int y0, int y1, int grow, uint8_t c, uint8_t c2, int rib)
+{
+    for (int y = y0; y <= y1; y++) {
+        int l, r;
+        if (!body_span(y, &l, &r)) {
+            continue;
+        }
+        l -= grow;
+        r += grow;
+        for (int x = l; x <= r; x++) {
+            px(x, y, (rib > 0 && ((x - l) % rib) == rib - 1) ? c2 : c);
+        }
+        px(l - 1, y, C_OUT);
+        px(r + 1, y, C_OUT);
+    }
+}
+
+/* Dark outline on top of the first row and under the last row of a wrap. */
+static void cap_edges(int y0, int y1, int grow)
+{
+    int l, r;
+    if (body_span(y0, &l, &r)) {
+        hline(y0 - 1, l - grow, r + grow, C_OUT);
+    }
+    if (body_span(y1, &l, &r)) {
+        hline(y1 + 1, l - grow - 1, r + grow + 1, C_OUT);
+    }
+}
+
+/* Soft highlight down the left and shade down the right of a flat colour. */
+static void shade_rows(int y0, int y1, int grow, uint8_t light, uint8_t dark)
+{
+    for (int y = y0; y <= y1; y++) {
+        int l, r;
+        if (!body_span(y, &l, &r)) {
+            continue;
+        }
+        l -= grow;
+        r += grow;
+        if (bayer(l + 1, y) < 0.7f) {
+            px(l + 1, y, light);
+        }
+        if (bayer(l + 2, y) < 0.35f) {
+            px(l + 2, y, light);
+        }
+        if (bayer(r - 1, y) < 0.6f) {
+            px(r - 1, y, dark);
+        }
+    }
+}
+
+/* Head and body clothes: drawn BEFORE the bow, so the bow always sits on
+ * top of whatever she wears, and before the face, so nothing covers it. */
+static void draw_alma_clothes(const avatar_t *j, int outfit)
+{
+    int T = iround(j->cy - j->b);              /* teardrop point */
+    int face_bot = iround(j->fy + j->fb);      /* bottom of the face panel */
     int base = iround(j->cy + j->b);
-    int y0 = iround(j->fy) + 7;
-    for (int y = y0; y <= base - 3; y++) {
-        for (int x = cx - 12; x <= cx + 12; x++) {
-            if (s_mask[y * W + x] == M_BODY && bayer(x, y) < 0.85f) {
-                px(x, y, C_HEART);
+
+    switch (outfit) {
+    case ALMA_OUTFIT_RAIN: {
+        /* Yellow slicker with collar, buttons and hem, plus a sou'wester. */
+        for (int y = face_bot; y <= base - 4; y++) {
+            for (int x = 0; x < W; x++) {
+                if (body_inner(x, y)) {
+                    px(x, y, C_YEL);
+                }
             }
         }
-    }
-    int sy = iround(eye_y) + 5;
-    for (int x = cx - 11; x <= cx + 11; x++) {
-        px(x, sy, C_HEART);
-        px(x, sy + 1, C_HEART);
-    }
-    for (int y = sy + 2; y <= sy + 6; y++) {
-        px(cx + 9, y, C_HEART);
-        px(cx + 10, y, C_HEART);
-    }
-}
-
-/* Snow: red/white knitted hat tilted left, bow poking out beside it. */
-static void draw_snow_hat(const avatar_t *j)
-{
-    int cx = iround(j->cx);
-    int top = iround(j->cy - j->b);
-    for (int x = cx - 12; x <= cx - 2; x++) {
-        for (int y = top - 3; y <= top + 1; y++) {
-            px(x, y, C_HEART);
+        shade_rows(face_bot, base - 4, -1, C_WHITE, C_OUT);
+        for (int y = face_bot + 3; y <= base - 6; y += 4) {
+            px(iround(j->cx), y, C_OUT);
         }
-        px(x, top - 1, C_WHITE);
-    }
-    px(cx - 12, top - 5, C_WHITE);
-    px(cx - 11, top - 5, C_WHITE);
-    px(cx - 12, top - 4, C_WHITE);
-    px(cx - 11, top - 4, C_WHITE);
-}
-
-/* Night: blue nightcap tilted left, pom-pom at its tip, bow beside it. */
-static void draw_nightcap(const avatar_t *j)
-{
-    int cx = iround(j->cx);
-    int top = iround(j->cy - j->b);
-    for (int x = cx - 12; x <= cx - 2; x++) {
-        for (int y = top - 4; y <= top + 1; y++) {
-            px(x, y, C_BD);
+        int l, r;
+        if (body_span(face_bot, &l, &r)) {
+            hline(face_bot, l + 1, r - 1, C_OUT);          /* collar seam */
         }
-        px(x, top - 2, C_BM);
+        for (int x = 0; x < W; x++) {
+            if (body_inner(x, base - 4) && ((x & 1) == 0)) {
+                px(x, base - 4, C_OUT);                      /* hem */
+            }
+        }
+        wrap_rows(T + 3, T + 7, 1, C_YEL, C_YEL, 0);          /* crown */
+        cap_edges(T + 3, T + 7, 1);
+        shade_rows(T + 3, T + 7, 1, C_WHITE, C_OUT);
+        wrap_rows(T + 8, T + 9, 4, C_YEL, C_YEL, 0);          /* brim */
+        hline(T + 10, 0, 0, C_OUT);
+        if (body_span(T + 9, &l, &r)) {
+            hline(T + 10, l - 4, r + 4, C_OUT);
+        }
+        break;
     }
-    px(cx - 12, top - 6, C_WHITE);
-    px(cx - 11, top - 6, C_WHITE);
-    px(cx - 12, top - 5, C_WHITE);
-    px(cx - 11, top - 5, C_WHITE);
+    case ALMA_OUTFIT_SUN: {
+        /* Straw sun hat with a red band and a wide brim. */
+        wrap_rows(T + 3, T + 7, 1, C_YEL, C_YEL, 0);
+        cap_edges(T + 3, T + 7, 1);
+        shade_rows(T + 3, T + 7, 1, C_WHITE, C_BOWD);
+        int l, r;
+        if (body_span(T + 7, &l, &r)) {
+            hline(T + 7, l, r, C_HEART);                      /* hat band */
+        }
+        wrap_rows(T + 8, T + 9, 7, C_YEL, C_YEL, 0);          /* wide brim */
+        for (int y = T + 8; y <= T + 9; y++) {
+            if (body_span(y, &l, &r)) {
+                for (int x = l - 7; x <= r + 7; x++) {
+                    if (((x + y) & 3) == 0) {
+                        px(x, y, C_WHITE);                    /* straw weave */
+                    }
+                }
+            }
+        }
+        if (body_span(T + 9, &l, &r)) {
+            hline(T + 10, l - 8, r + 8, C_OUT);
+        }
+        break;
+    }
+    case ALMA_OUTFIT_COLD:
+    case ALMA_OUTFIT_SNOW: {
+        bool snow = outfit == ALMA_OUTFIT_SNOW;
+        uint8_t cap = snow ? C_OUT : C_YEL;
+        uint8_t rib = snow ? C_BD : C_BOWD;
+        uint8_t sc1 = snow ? C_WHITE : C_HEART;
+        uint8_t sc2 = snow ? C_BM : C_WHITE;
+        /* Knitted beanie: ribbed crown and a folded white cuff. */
+        wrap_rows(T + 3, T + 6, 1, cap, rib, 3);
+        cap_edges(T + 3, T + 6, 1);
+        wrap_rows(T + 7, T + 8, 2, C_WHITE, C_BH, 3);
+        int l, r;
+        if (body_span(T + 8, &l, &r)) {
+            hline(T + 9, l - 3, r + 3, C_OUT);
+        }
+        /* Striped scarf wrapped under the chin, with a tail on her right. */
+        int sy = face_bot - 1;
+        for (int y = sy; y <= sy + 2; y++) {
+            if (!body_span(y, &l, &r)) {
+                continue;
+            }
+            for (int x = l - 1; x <= r + 1; x++) {
+                px(x, y, (((x - l + 1) / 2) & 1) ? sc2 : sc1);
+            }
+            px(l - 2, y, C_OUT);
+            px(r + 2, y, C_OUT);
+        }
+        if (body_span(sy + 2, &l, &r)) {
+            hline(sy + 3, l - 1, r + 1, C_OUT);
+        }
+        int tx = iround(j->cx) + 5;
+        for (int y = sy + 3; y <= sy + 9; y++) {
+            for (int x = tx; x <= tx + 3; x++) {
+                px(x, y, (y & 2) ? sc2 : sc1);
+            }
+            px(tx - 1, y, C_OUT);
+            px(tx + 4, y, C_OUT);
+        }
+        hline(sy + 10, tx - 1, tx + 4, C_OUT);
+        for (int x = tx; x <= tx + 3; x += 2) {
+            px(x, sy + 11, sc1);                              /* fringe */
+        }
+        break;
+    }
+    case ALMA_OUTFIT_NIGHT: {
+        /* Blue nightcap with a white band and a drooping tip with a pom-pom. */
+        wrap_rows(T + 3, T + 7, 1, C_G3, C_G1, 4);
+        cap_edges(T + 3, T + 7, 1);
+        wrap_rows(T + 8, T + 8, 2, C_WHITE, C_WHITE, 0);
+        int l, r;
+        if (body_span(T + 8, &l, &r)) {
+            hline(T + 9, l - 3, r + 3, C_OUT);
+        }
+        int cx = iround(j->cx);
+        /* Tip of the cap flops out over her right side, ending in a pom-pom. */
+        static const int8_t TAIL[][2] = { { 4, 2 }, { 5, 2 }, { 6, 2 }, { 7, 3 }, { 8, 3 }, { 9, 4 }, { 10, 4 }, { 10, 5 }, { 11, 5 } };
+        for (unsigned i = 0; i < sizeof(TAIL) / sizeof(TAIL[0]); i++) {
+            px(cx + TAIL[i][0], T + TAIL[i][1], C_G1);
+            px(cx + TAIL[i][0], T + TAIL[i][1] + 1, C_G3);
+        }
+        for (int dy = 0; dy < 3; dy++) {
+            hline(T + 6 + dy, cx + 10, cx + 12, dy == 1 ? C_WHITE : C_BH);   /* pom-pom */
+        }
+        break;
+    }
+    default:
+        break;
+    }
 }
 
-/* Wind: a pink wisp streaming from the bow, plus swirl lines at the sides. */
+/* Sunglasses: two rounded lenses with a bridge, arms and a glint. */
+static void draw_sunglasses(const avatar_t *j, float eye_y, float eye_dx)
+{
+    int ey = iround(eye_y);
+    int ex[2] = { iround(j->fx - eye_dx), iround(j->fx + eye_dx) };
+    for (int i = 0; i < 2; i++) {
+        for (int y = ey - 2; y <= ey + 2; y++) {
+            bool corner = (y == ey - 2 || y == ey + 2);
+            for (int x = ex[i] - 3 + (corner ? 1 : 0); x <= ex[i] + 3 - (corner ? 1 : 0); x++) {
+                px(x, y, C_IRIS);
+            }
+        }
+        px(ex[i] - 2, ey - 1, C_SHINE);
+        px(ex[i] - 1, ey - 1, C_SHINE);
+        px(ex[i] - 2, ey, C_WHITE);
+    }
+    hline(ey - 1, ex[0] + 4, ex[1] - 4, C_IRIS);          /* bridge */
+    px(ex[0] - 4, ey - 1, C_IRIS);
+    px(ex[0] - 5, ey - 2, C_IRIS);
+    px(ex[1] + 4, ey - 1, C_IRIS);
+    px(ex[1] + 5, ey - 2, C_IRIS);
+}
+
+/* Rain falling at the sides of the screen, clear of the body. */
+static void draw_raindrops(float t)
+{
+    for (int i = 0; i < 9; i++) {
+        int side = i & 1;
+        int x = side ? 54 + (i * 3) % 8 : 2 + (i * 5) % 8;
+        float ph = fracf(t * (1.1f + 0.13f * (i % 4)) + i * 0.37f);
+        int y = 3 + iround(ph * 52.0f);
+        px(x, y, C_BL);
+        px(x, y + 1, C_BM);
+        if (ph > 0.9f) {
+            px(x - 1, y + 3, C_BM);                       /* splash */
+            px(x + 1, y + 3, C_BM);
+        }
+    }
+}
+
+/* Snowflakes drifting down at the sides. */
+static void draw_snowfall(float t)
+{
+    for (int i = 0; i < 10; i++) {
+        int side = i & 1;
+        int bx = side ? 53 + (i * 3) % 9 : 2 + (i * 4) % 9;
+        float ph = fracf(t * (0.35f + 0.07f * (i % 3)) + i * 0.29f);
+        int x = bx + iround(sinf(t * 1.3f + i) * 1.5f);
+        int y = 2 + iround(ph * 54.0f);
+        px(x, y, C_WHITE);
+        if (i % 3 == 0) {
+            px(x - 1, y, C_BH);
+            px(x + 1, y, C_BH);
+            px(x, y - 1, C_BH);
+            px(x, y + 1, C_BH);
+        }
+    }
+}
+
+/* Wind: gust streaks sweeping across the screen margins, and a leaf. */
 static void draw_wind(const avatar_t *j, float t)
 {
-    int cx = iround(j->cx);
-    int top = iround(j->cy - j->b);
-    int w = iround(sinf(t * 6.0f) * 2.0f);
-    for (int x = cx + 4; x <= cx + 9; x++) {
-        px(x, top + 2 + w / 2, C_BOWD);
+    for (int i = 0; i < 5; i++) {
+        float ph = fracf(t * (0.7f + 0.11f * i) + i * 0.23f);
+        int len = 5 + (i % 3) * 3;
+        int y = 8 + i * 9 + iround(sinf(t * 2.0f + i) * 1.0f);
+        int x = (i & 1) ? 1 + iround(ph * 12.0f) : 51 + iround(ph * 12.0f) - 13;
+        for (int k = 0; k < len; k++) {
+            if (x + k >= 0 && x + k < W && bayer(x + k, y) < 1.0f - (float)k / (len + 1)) {
+                px(x + k, y, C_G1);
+            }
+        }
+        px(x + len, y + 1, C_G1);
     }
-    int fy = iround(j->fy);
-    int sway = iround(sinf(t * 4.0f) * 1.0f);
-    px(cx - 19, fy - 2 + sway, C_G1);
-    px(cx - 20, fy + sway, C_G1);
-    px(cx - 19, fy + 2 + sway, C_G1);
-    px(cx + 19, fy + 1 - sway, C_G1);
-    px(cx + 20, fy + 3 - sway, C_G1);
+    float ph = fracf(t * 0.4f);
+    int lx = 4 + iround(ph * 52.0f);
+    int ly = 14 + iround(sinf(ph * 12.0f) * 6.0f) + iround(ph * 14.0f);
+    px(lx, ly, C_YEL);
+    px(lx + 1, ly, C_YEL);
+    px(lx + 1, ly + 1, C_BOWD);
+    (void)j;
 }
 
 /* Hungry: a small bowl beside her feet. */
@@ -1267,7 +1468,10 @@ static void draw_zs(const avatar_t *j, float t)
     int top = iround(j->cy - j->b);
     for (int i = 0; i < 2; i++) {
         float ph = fracf(t * 0.3f + i * 0.5f);
-        stamp(Z, 3, cx + 12 + i * 3, iround(top - 4 - ph * 8.0f), C_WHITE, C_WHITE);
+        int zy = iround(top + 2 - ph * 8.0f);
+        if (zy >= 1) {   /* never drawn above the screen */
+            stamp(Z, 3, cx + 14 + i * 3, zy, C_WHITE, C_WHITE);
+        }
     }
 }
 
@@ -1278,22 +1482,18 @@ static void draw_alma_look(const avatar_t *j, float eye_y, float eye_dx, float t
 {
     switch (outfit) {
     case ALMA_OUTFIT_RAIN:
-        draw_rain(j, eye_y);
+        draw_raindrops(t);
         break;
     case ALMA_OUTFIT_SUN:
-        draw_sun(j, eye_y, eye_dx);
-        break;
-    case ALMA_OUTFIT_COLD:
-        draw_cold(j, eye_y);
+        draw_sunglasses(j, eye_y, eye_dx);
         break;
     case ALMA_OUTFIT_SNOW:
-        draw_snow_hat(j);
+        draw_snowfall(t);
         break;
     case ALMA_OUTFIT_WIND:
         draw_wind(j, t);
         break;
     case ALMA_OUTFIT_NIGHT:
-        draw_nightcap(j);
         if (idle) {
             draw_zs(j, t);
         }
@@ -1524,6 +1724,9 @@ void muse_pixel_render(const muse_pose_t *p)
     feet[1] = (limb_t){ j.cx + 7.0f, base - 0.5f - foot_lift[1] - hop * 0.3f, 0.15f };
 
     draw_avatar(&j, feet);
+
+    /* Hats and clothes, under the bow so it always stays on top. */
+    draw_alma_clothes(&j, outfit);
 
     /* The bow sits on the teardrop point, which stays visible above it. */
     draw_bow(j.cx, j.cy - j.b, bow_wiggle, eff_mood == ALMA_MOOD_SAD ? 2 : 0);

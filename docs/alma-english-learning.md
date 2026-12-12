@@ -79,6 +79,15 @@ ship/sheep): no item is the default opener; sounds, words, topics,
 trap sets and stories rotate across sessions, recently practised
 material is remembered so the next session chooses different items,
 and old items return only as named spaced retrieval.
+Slow-delivery rule (Ana, 12 Dec 2026, after testing found English
+mode too fast): inside sessions Alma speaks noticeably slower than
+conversation — short sentences, one idea at a time, pauses around
+key words, new items said alone then in a sentence then repeated,
+one instruction at a time, slow story narration with replay offered
+unprompted, and slower-and-simpler repeats on any sign of
+uncertainty. Sessions only; her normal voice outside them is
+unchanged. There is no TTS-rate setting in firmware or config, so
+pace is prompt-level only (sentence length, pausing, repetition).
 
 ## Tap-the-answer buttons (2026-12-12)
 

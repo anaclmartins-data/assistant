@@ -1,3 +1,13 @@
 # Alma overlay, loaded after the SDK's board defaults. Keep changes minimal and documented.
 # Live voice calls with Muse: tap talk button = start call, tap again = hang up (spoken replies).
 CONFIG_MUSE_REALTIME_VOICE=y
+# Wireless updates run in a boot of their own (SDK ota_start_or_restart/ota_boot_run):
+# installing restarts Alma and the download runs before the control session, BLE,
+# tunnel or face take any memory. Needed because the SDK's OTA task needs a 16 KB
+# stack and xTaskCreate always allocates task stacks from internal RAM
+# (CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM only permits PSRAM stacks passed to
+# xTaskCreateStatic); with everything running, the largest free internal block was
+# 8 KB and every install failed with "could not start ota task" (seen live on
+# v0.2.7, 2026-12-12). A PSRAM stack is not an option: the OTA task writes flash,
+# which disables the cache PSRAM sits behind.
+CONFIG_HOMEHUB_OTA_BOOT=y

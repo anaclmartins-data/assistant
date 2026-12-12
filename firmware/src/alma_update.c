@@ -1,5 +1,12 @@
-// Alma signed OTA: reuses the SDK's ota_start() for the download, version gate, chip/model checks, RSA
-// signature (against the key of the RUNNING app) and rollback. This file only adds: where to look
+// Alma signed OTA: reuses the SDK's ota_start_or_restart() for the download, version gate, chip/model
+// checks, RSA signature (against the key of the RUNNING app) and rollback. With
+// CONFIG_HOMEHUB_OTA_BOOT (firmware/sdkconfig.alma) an install restarts Alma and runs the
+// download first thing in the next boot, before anything else takes memory: the SDK's OTA
+// task needs a 16 KB stack, xTaskCreate always allocates task stacks from internal RAM
+// (CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM only allows PSRAM stacks passed to
+// xTaskCreateStatic), and with the full session running the largest free internal block
+// was 8 KB, so every install failed with "could not start ota task" (v0.2.7, 2026-12-12).
+// This file only adds: where to look
 // (GitHub Releases of ALMA_REPO), a manifest naming the board, and a URL allow-list — plus the
 // manifest gate (alma_manifest.c): SHA-256 format, image size vs the 4 MiB OTA slot, board match
 // and strict version-newer checks, all BEFORE any download starts. The SDK's own checks still
@@ -63,6 +70,11 @@ static void set_state(alma_upd_state_t st, const char *fmt, ...) {
     taskEXIT_CRITICAL(&s_lock);
     ESP_LOGI(TAG, "state %d: %s", (int)st, m);
 }
+
+// Internal heap figures for failure messages: task stacks come from internal RAM
+// only, so "largest" is the number that decides whether a task can start at all.
+static unsigned heap_free(void) { return (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
+static unsigned heap_largest(void) { return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL); }
 
 alma_upd_state_t alma_update_state(char *msg, size_t cap) {
     taskENTER_CRITICAL(&s_lock);
@@ -168,9 +180,12 @@ static bool start_check(bool bg) {
     taskEXIT_CRITICAL(&s_lock);
     if (!go) return false;
     if (!bg) set_state(ALMA_UPD_CHECKING, "checking...");
+    // 6144 stack: TLS handshake against GitHub; do not shrink without measuring
+    // the high-water mark on device. The check task has exited (and freed its
+    // stack) before any install starts, so it is not what starves the OTA task.
     if (xTaskCreate(check_task, "alma_chk", 6144, (void *)(uintptr_t)bg, 4, NULL) != pdPASS) {
         taskENTER_CRITICAL(&s_lock); s_running = false; taskEXIT_CRITICAL(&s_lock);
-        if (!bg) set_state(ALMA_UPD_FAILED, "could not start");
+        if (!bg) set_state(ALMA_UPD_FAILED, "could not start (heap %u, largest %u)", heap_free(), heap_largest());
         return false;
     }
     return true;
@@ -200,9 +215,17 @@ static void on_ota(const ota_event_t *ev, void *user) {
     (void)user;
     switch (ev->result) {
     case OTA_RESULT_APPLIED: set_state(ALMA_UPD_INSTALLING, "installed %s, restarting", ev->new_version ? ev->new_version : "?"); break;
-    case OTA_RESULT_SKIPPED: set_state(ALMA_UPD_FAILED, "skipped: %s", ev->detail ? ev->detail : ""); break;
-    case OTA_RESULT_REFUSED: set_state(ALMA_UPD_FAILED, "refused: %s", ev->detail ? ev->detail : ""); break;
-    default:                 set_state(ALMA_UPD_FAILED, "failed: %s", ev->detail ? ev->detail : ""); break;
+    case OTA_RESULT_RESTARTING: {
+        // CONFIG_HOMEHUB_OTA_BOOT: the request is kept in retained RAM and the
+        // download runs first thing in the next boot; this boot ends in ~1.5 s.
+        char ver[sizeof(s_version)];
+        taskENTER_CRITICAL(&s_lock); snprintf(ver, sizeof(ver), "%s", s_version); taskEXIT_CRITICAL(&s_lock);
+        set_state(ALMA_UPD_INSTALLING, "restarting to install %s, keep plugged in", ver[0] ? ver : "update");
+        break;
+    }
+    case OTA_RESULT_SKIPPED: set_state(ALMA_UPD_FAILED, "skipped: %s (heap %u, largest %u)", ev->detail ? ev->detail : "", heap_free(), heap_largest()); break;
+    case OTA_RESULT_REFUSED: set_state(ALMA_UPD_FAILED, "refused: %s (heap %u, largest %u)", ev->detail ? ev->detail : "", heap_free(), heap_largest()); break;
+    default:                 set_state(ALMA_UPD_FAILED, "failed: %s (heap %u, largest %u)", ev->detail ? ev->detail : "", heap_free(), heap_largest()); break;
     }
 }
 
@@ -211,8 +234,15 @@ static bool install_url(const char *url) {
         set_state(ALMA_UPD_FAILED, "URL not allowed");
         return false;
     }
-    set_state(ALMA_UPD_INSTALLING, "downloading, do not power off");
-    ota_start(url, false, on_ota, NULL);   // the SDK's updater: https only, model/chip/version/signature checks
+    set_state(ALMA_UPD_INSTALLING, "installing, do not power off");
+    // The SDK's updater: https only, model/chip/version/signature checks. With
+    // CONFIG_HOMEHUB_OTA_BOOT this restarts and downloads in a boot of its own
+    // (the in-session OTA task's 16 KB internal-RAM stack does not fit alongside
+    // the running session); it falls back to in-session only while the running
+    // image is still pending verification, when a restart could roll it back.
+    // If that boot does not install, the next install request reports its
+    // outcome ("after restart: ...") instead of restarting again.
+    ota_start_or_restart(url, false, on_ota, NULL);
     return true;
 }
 
@@ -242,7 +272,8 @@ bool alma_update_console(const char *line) {
     snprintf(sha, sizeof(sha), "%s", s_sha256);
     size = s_size;
     taskEXIT_CRITICAL(&s_lock);
-    printf("@alma_update %s state=%d running=%s msg=%s\n", ok ? "ok" : "busy", (int)st, esp_app_get_description()->version, m);
+    printf("@alma_update %s state=%d running=%s heap_free=%u heap_largest=%u msg=%s\n",
+           ok ? "ok" : "busy", (int)st, esp_app_get_description()->version, heap_free(), heap_largest(), m);
     if (st == ALMA_UPD_AVAILABLE) printf("@alma_update offered sha256=%.12s... size=%u\n", sha, (unsigned)size);
     fflush(stdout);
     return true;

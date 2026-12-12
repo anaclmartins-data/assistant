@@ -63,6 +63,20 @@ Playful and cheeky (chosen over warm/gentle and calm/wise).
 - No fingerprint sensor: wake with BOOT / touch, no biometric lock.
 - No 24-hour battery from the small internal cell: a 150 mAh close-fit cell gives a few hours at most, not a day. Sleep mode and/or a larger external battery are needed for Charm-like battery life.
 
+## Wireless updates
+- Alma updates from GitHub Releases of `anaclmartins-data/assistant` (public since 2026-12-12 — the updater fetches
+  without logging in, so a private repo answers 404 and no update is ever seen). Settings > About > "Check for update",
+  then "Install update" when one is offered; she never installs by herself. Images are signature-checked against Ana's
+  key before anything is written, and a new image is kept only if Alma reaches Muse within 5 minutes, otherwise she
+  rolls back to the previous version by herself.
+- Installing restarts Alma first ("restarting to install X, keep plugged in") and the download runs in that fresh boot
+  before anything else takes memory. This is deliberate: the update task needs a 16 KB stack in internal RAM, and with
+  the full session running only an 8 KB block was free, so installs on v0.2.7 failed with "could not start ota task"
+  (2026-12-12). Keep her plugged in through the restart and download.
+- Builds without this fix (v0.2.7 and earlier) cannot install it wirelessly — the first fixed build goes on by USB
+  flash on the Mac Mini, and wireless updates work from then on. On-device validation still owed: one USB flash, then
+  two consecutive wireless updates, then a rollback test (crash-on-boot image must revert by itself).
+
 ## Prompts
 - `prompts/alma-prompt.md` — permanent avatar, weather outfits, Tamagotchi MVP. Paste first.
 - `prompts/alma-followup-prompts.md` — Prompt A games and growth, Prompt B proactive friend/assistant, Prompt C wireless updates. One at a time, only after the previous one works on the device.

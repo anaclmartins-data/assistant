@@ -21,7 +21,7 @@ Pomodoro's; the top strip and the bottom care row stay uncovered):
 
 - **Four modes**, each a tappable button with a hint line:
   Conversation (free talk, gentle fixes), Pronunciation
-  (ship/sheep, think/this), Word traps (actually, depend on,
+  (live/leave, think/this), Word traps (actually, depend on,
   tenses), Listening (a short story, then questions about it —
   story comprehension per Ana, 12 Dec 2026; minimal pairs live in
   Pronunciation. The on-screen hint line still says "hear it, tap
@@ -74,6 +74,11 @@ The tutor itself is cloud-side: `prompts/alma-english-learning.md`
 European Portuguese only when stuck, gentle recast correction, the
 Portuguese traps and pronunciation targets, 5-10 minute sessions,
 recurring mistakes remembered and revisited, no guilt/streaks).
+Variety rule (Ana, 12 Dec 2026, after practice kept opening with
+ship/sheep): no item is the default opener; sounds, words, topics,
+trap sets and stories rotate across sessions, recently practised
+material is remembered so the next session chooses different items,
+and old items return only as named spaced retrieval.
 
 ## Tap-the-answer buttons (2026-12-12)
 

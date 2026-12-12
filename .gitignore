@@ -10,3 +10,15 @@ sdkconfig.old
 managed_components/
 .DS_Store
 dist/
+
+# never commit key material, tokens or local credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.der
+.env.*
+.alma/
+id_rsa*
+id_ed25519*
+*.digest.private

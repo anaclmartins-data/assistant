@@ -167,12 +167,14 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
                  s->learn_state ? s->learn_state : "closed",
                  s->learn_level ? s->learn_level : "Auto", s->learn_sessions);
     }
+    char loc_line[160];
+    alma_diag_redact_location(s->location, loc_line, sizeof(loc_line));
     // One fact per line, in a fixed order, so a human (or Muse) can scan it
     // and so a missing field is obvious rather than silently absent.
     snprintf(buf, cap,
              "version %s\n"
              "uptime %us\n"
-             "wifi %s rssi %d\n"
+             "wifi %s rssi %d\n"   /* connected / not connected: the network name is not sent out */
              "heap free %u largest %u\n"
              "needs hunger %u happy %u energy %u health %u\n"
              "mood %s sleeping %s stage %s age %umin\n"
@@ -189,7 +191,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "update state %d %s",
              s->version ? s->version : "?",
              (unsigned)s->uptime_s,
-             (s->wifi_ssid && s->wifi_ssid[0]) ? s->wifi_ssid : "?",
+             (s->wifi_ssid && s->wifi_ssid[0]) ? "connected" : "not connected",
              s->wifi_rssi,
              (unsigned)s->heap_free, (unsigned)s->heap_largest,
              (unsigned)s->hunger, (unsigned)s->happy,
@@ -206,9 +208,57 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,
-             (s->location && s->location[0]) ? s->location : "unknown",
+             loc_line,
              battery_line,
              (s->portal_url && s->portal_url[0]) ? s->portal_url : "not connected",
              s->update_state,
              (s->update_msg && s->update_msg[0]) ? s->update_msg : "");
+}
+
+// Remove a numeric "lat,lon" pair (e.g. " 37.10,-8.67") from a location
+// string: the remote status says which town Alma is in, never where exactly.
+void alma_diag_redact_location(const char *in, char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!in || !in[0]) {
+        snprintf(out, cap, "unknown");
+        return;
+    }
+    size_t o = 0;
+    for (size_t i = 0; in[i] && o + 1 < cap;) {
+        // A coordinate pair: [-]d+.d+,[-]d+.d+
+        size_t j = i;
+        if (in[j] == '-') j++;
+        size_t d1 = j;
+        while (in[j] >= '0' && in[j] <= '9') j++;
+        bool ok = j > d1 && in[j] == '.';
+        if (ok) {
+            j++;
+            size_t d2 = j;
+            while (in[j] >= '0' && in[j] <= '9') j++;
+            ok = j > d2 && in[j] == ',';
+        }
+        if (ok) {
+            j++;
+            if (in[j] == '-') j++;
+            size_t d3 = j;
+            while (in[j] >= '0' && in[j] <= '9') j++;
+            ok = j > d3 && in[j] == '.';
+            if (ok) {
+                j++;
+                size_t d4 = j;
+                while (in[j] >= '0' && in[j] <= '9') j++;
+                ok = j > d4;
+            }
+        }
+        if (ok) {
+            if (o > 0 && out[o - 1] == ' ' && in[j] == ' ') j++;   // no double space
+            i = j;
+            continue;
+        }
+        out[o++] = in[i++];
+    }
+    out[o] = '\0';
+    while (o > 0 && out[o - 1] == ' ') out[--o] = '\0';
 }

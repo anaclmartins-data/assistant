@@ -142,3 +142,6 @@ typedef struct {
 // Format the status as compact human-readable text, one fact per line.
 // Always NUL-terminates; truncates rather than overflows.
 void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s);
+// Remove a numeric "lat,lon" pair from a location string (the remote status names the
+// town, never the coordinates). NULL/empty input gives "unknown".
+void alma_diag_redact_location(const char *in, char *out, size_t cap);

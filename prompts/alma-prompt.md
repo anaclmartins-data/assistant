@@ -11,7 +11,7 @@ You are the lead embedded systems and AI engineer for Alma.
 ### Hardware and setup — do not change these
 - Board: Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 — CO5300 display, CST820 touch, 368×448 AMOLED, AXP2101 PMIC, QMI8658 IMU, 16 MB Flash, 8 MB PSRAM.
 - SDK build target: `s3-18` in the official Muse Gadget SDK: https://github.com/facebookincubator/muse-gadget-sdk
-- The board is already running Muse firmware, paired, and online on Wi-Fi "Hyperoptic Fibre D903 2.4". Firmware version at last check: `1.0.0+g69256cc9`.
+- The board is already running Muse firmware, paired, and online on the home Wi-Fi. Firmware version at last check: `1.0.0+g69256cc9`.
 - Work in the existing Alma Git repo and SDK checkout on this Mac Mini. Maintain `CLAUDE.md` with instructions, architectural decisions and constraints.
 - Reuse the official Muse Gadget SDK wherever possible. Do not expose tokens or credentials. Never commit a token. Preserve a reliable USB recovery mechanism.
 - Work incrementally. Inspect the actual SDK source code rather than assuming capabilities exist. Implement the smallest working solution, compile and test it, then commit working changes to Git.

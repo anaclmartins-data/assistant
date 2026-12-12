@@ -4,6 +4,7 @@
 // the last known coordinates.
 #include "alma_location.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -175,6 +176,18 @@ bool alma_location_parse(const char *json, alma_loc_detected_t *out)
     out->lon = (float)lon;
     find_string(json, "city", out->city, sizeof(out->city));
     find_string(json, "country", out->country, sizeof(out->country));
+    /* The names come from a third-party server: keep letters, digits, spaces,
+     * - . , ' and UTF-8 bytes only (no markup or control characters), so they
+     * are safe wherever they are shown (portal page, status text, logs). */
+    char *names[2] = { out->city, out->country };
+    for (int k = 0; k < 2; k++) {
+        char *w = names[k];
+        for (const char *r = names[k]; *r; r++) {
+            unsigned char c = (unsigned char)*r;
+            if (isalnum(c) || c == ' ' || c == '-' || c == '.' || c == ',' || c == '\'' || c >= 0x80) *w++ = *r;
+        }
+        *w = '\0';
+    }
     return true;
 }
 

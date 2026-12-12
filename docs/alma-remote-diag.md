@@ -81,7 +81,7 @@ Muse calls `alma.status` and gets back, in the `text` field:
 ```
 version 0.2.5
 uptime 2340s
-wifi Hyperoptic Fibre D903 2.4 rssi -55
+wifi connected rssi -55
 heap free 41839 largest 12000
 needs hunger 80 happy 90 energy 70 health 100
 mood normal sleeping no stage Baby age 500min

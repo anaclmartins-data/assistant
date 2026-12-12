@@ -52,7 +52,7 @@ int main(void)
           && !strcmp(det.city, "São João"), "unicode escapes decode");
     CHECK(alma_location_parse("{\"latitude\":1,\"longitude\":2,"
                               "\"city\":\"A \\\"quoted\\\" town\"}", &det)
-          && !strcmp(det.city, "A \"quoted\" town"), "escaped quotes decode");
+          && !strcmp(det.city, "A quoted town"), "escaped quotes decode, then the quote characters are dropped (markup-safe)");
 
     /* Error bodies and malformed replies fail, keeping last known. */
     CHECK(!alma_location_parse("{\"success\":false,\"message\":\"Rate limit exceeded\"}", &det),
@@ -170,6 +170,15 @@ int main(void)
     CHECK(strstr(buf, "(manual)") != NULL, "describe manual");
 
     if (s_failures) printf("FAILED: %d failure(s) of %d checks\n", s_failures, s_checks);
-    else printf("ALL PASSED: %d checks, 0 failure(s)\n", s_checks);
+    else     {   /* A hostile reply: markup and control characters in the place names must not survive. */
+        const char *evil =
+            "{\"success\":true,\"country\":\"<script>alert(1)</script>\",\"city\":\"A&B\\\"><img src=x onerror=1>\","
+            "\"latitude\":37.1,\"longitude\":-8.6,\"timezone\":{\"id\":\"Europe/Lisbon\"}}";
+        alma_loc_detected_t d2;
+        bool ok = alma_location_parse(evil, &d2);
+        CHECK(ok, "hostile reply still parses (coordinates are valid)");
+        CHECK(!strpbrk(d2.city, "<>&\"\\") && !strpbrk(d2.country, "<>&\"\\"), "no markup characters survive in place names");
+    }
+printf("ALL PASSED: %d checks, 0 failure(s)\n", s_checks);
     return s_failures != 0;
 }

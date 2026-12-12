@@ -64,7 +64,7 @@ void fill_status(cJSON *payload)
     const esp_app_desc_t *desc = esp_app_get_description();
     cJSON_AddStringToObject(payload, "version", desc ? desc->version : "unknown");
     cJSON_AddNumberToObject(payload, "uptime_s", (double)(esp_timer_get_time() / 1000000));
-    cJSON_AddStringToObject(payload, "wifi_ssid", ssid);
+    cJSON_AddBoolToObject(payload, "wifi_connected", ssid[0] != '\0');   // the network name is not sent out
     cJSON_AddNumberToObject(payload, "wifi_rssi", rssi);
     cJSON_AddNumberToObject(payload, "heap_free", (double)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(payload, "heap_largest", (double)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -124,14 +124,15 @@ void fill_status(cJSON *payload)
     cJSON_AddNumberToObject(payload, "learn_answer_seq", (double)alma_learn_answer_seq());
     char location[160];
     alma_location_status(location, sizeof(location));
-    cJSON_AddStringToObject(payload, "location", location);
+    char location_pub[160];
+    alma_diag_redact_location(location, location_pub, sizeof(location_pub));   // town only, no coordinates
+    cJSON_AddStringToObject(payload, "location", location_pub);
     {
         alma_settings_t st = alma_settings_get();
         float loc_lat = 0, loc_lon = 0;
         alma_loc_source_t loc_source = alma_location_effective(&st, &loc_lat, &loc_lon);
         cJSON_AddStringToObject(payload, "loc_source", alma_location_source_name(loc_source));
-        cJSON_AddNumberToObject(payload, "loc_lat", (double)loc_lat);
-        cJSON_AddNumberToObject(payload, "loc_lon", (double)loc_lon);
+        (void)loc_lat; (void)loc_lon;   // exact coordinates stay on the device
         cJSON_AddStringToObject(payload, "loc_city", st.loc_city);
         cJSON_AddStringToObject(payload, "loc_country", st.loc_country);
         cJSON_AddNumberToObject(payload, "loc_at", (double)st.loc_at);

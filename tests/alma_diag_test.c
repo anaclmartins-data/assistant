@@ -146,7 +146,7 @@ int main(void)
     // show it — 9 C overcast, fetch failing, outfit still none.
     alma_diag_status_t s = {
         .version = "0.2.5", .uptime_s = 2340,
-        .wifi_ssid = "Hyperoptic Fibre D903 2.4", .wifi_rssi = -55,
+        .wifi_ssid = "ExampleNet", .wifi_rssi = -55,
         .heap_free = 41839, .heap_largest = 12000,
         .hunger = 80, .happy = 90, .energy = 70, .health = 100,
         .mood = "normal", .sleeping = false, .stage = "Baby", .age_min = 500,
@@ -158,7 +158,8 @@ int main(void)
     char buf[1024];
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "version 0.2.5") != NULL, "status has version");
-    CHECK(strstr(buf, "wifi Hyperoptic Fibre D903 2.4 rssi -55") != NULL, "status has wifi");
+    CHECK(strstr(buf, "wifi connected rssi -55") != NULL, "status has wifi state and signal");
+    CHECK(strstr(buf, "ExampleNet") == NULL, "status never names the Wi-Fi network");
     CHECK(strstr(buf, "heap free 41839 largest 12000") != NULL, "status has heap");
     CHECK(strstr(buf, "hunger 80 happy 90 energy 70 health 100") != NULL, "status has needs");
     CHECK(strstr(buf, "outfit none (0)") != NULL, "status has outfit none");
@@ -184,7 +185,8 @@ int main(void)
     CHECK(strstr(buf, "learn ask level B1 sessions 12 ask#4 ship|sheep answer sheep") != NULL, "status has learn ask answered line");
     s.location = "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)";
     alma_diag_format_status(buf, sizeof(buf), &s);
-    CHECK(strstr(buf, "location Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)") != NULL, "status has detected location line");
+    CHECK(strstr(buf, "location Lagos, Portugal (auto, detected 2h ago)") != NULL, "status has the town without coordinates");
+    CHECK(strstr(buf, "37.10") == NULL && strstr(buf, "8.67") == NULL, "status never carries coordinates");
     s.pomodoro_state = "focus"; s.pomodoro_remaining_s = 1471; s.pomodoro_focus_done = 2;
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "pomodoro focus 24:31 (2/4 done)") != NULL, "status has pomodoro focus line");
@@ -213,6 +215,23 @@ int main(void)
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "outfit cold (3)") != NULL, "status has outfit cold");
     CHECK(strstr(buf, "weather not fetched yet (age -1s)") != NULL, "status has never-fetched");
-    printf(failures ? "FAILED: %d failure(s)\n" : "ALL PASSED: 0 failure(s)\n", failures);
+        {   // location redaction
+        char o[160];
+        alma_diag_redact_location("Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)", o, sizeof(o));
+        CHECK(!strcmp(o, "Lagos, Portugal (auto, detected 2h ago)"), "coords stripped from a detected location: %s", o);
+        alma_diag_redact_location("Faro, Portugal -37.1028,8.673", o, sizeof(o));
+        CHECK(!strcmp(o, "Faro, Portugal"), "trailing negative coords stripped: %s", o);
+        alma_diag_redact_location("manual 51.5,-0.12 (manual)", o, sizeof(o));
+        CHECK(!strcmp(o, "manual (manual)"), "manual coords stripped: %s", o);
+        alma_diag_redact_location("not detected yet", o, sizeof(o));
+        CHECK(!strcmp(o, "not detected yet"), "plain text untouched");
+        alma_diag_redact_location("version 1.0.0, build 2.5", o, sizeof(o));
+        CHECK(!strcmp(o, "version 1.0.0, build 2.5"), "a lone number with a dot is not a coordinate pair: %s", o);
+        alma_diag_redact_location(NULL, o, sizeof(o));
+        CHECK(!strcmp(o, "unknown"), "NULL gives unknown");
+        alma_diag_redact_location("Lagos 37.10,-8.67", o, 6);
+        CHECK(strlen(o) < 6, "truncates safely into a tiny buffer");
+    }
+printf(failures ? "FAILED: %d failure(s)\n" : "ALL PASSED: 0 failure(s)\n", failures);
     return failures != 0;
 }

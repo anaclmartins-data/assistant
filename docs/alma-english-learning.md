@@ -22,7 +22,10 @@ Pomodoro's; the top strip and the bottom care row stay uncovered):
 - **Four modes**, each a tappable button with a hint line:
   Conversation (free talk, gentle fixes), Pronunciation
   (ship/sheep, think/this), Word traps (actually, depend on,
-  tenses), Listening (hear it, tap what you heard).
+  tenses), Listening (a short story, then questions about it —
+  story comprehension per Ana, 12 Dec 2026; minimal pairs live in
+  Pronunciation. The on-screen hint line still says "hear it, tap
+  what you heard" until the next firmware build updates it).
 - **Level button** — cycles Auto -> A1 -> A2 -> B1 -> B2 -> C1 ->
   C2 -> Auto and persists at once (settings v7). The portal's Learn
   English level select edits the same value, so panel and portal
@@ -215,8 +218,10 @@ verified locally (see the commit report).
    rows do not open over it; it does not open while she sleeps.
 7. Settings upgrade log shows v6 -> v7 once, with Pomodoro
    lengths, location and everything else intact.
-8. Tap-the-answer: in a Listening/Pronunciation session the tutor
-   sends `alma_learn=ask:ship|sheep`; the answer panel opens over
+8. Tap-the-answer: in a Pronunciation session the tutor
+   sends `alma_learn=ask:ship|sheep` (in Listening, the same panel
+   carries story-comprehension choices, e.g.
+   `alma_learn=ask:the market|the beach`); the answer panel opens over
    the face mid-call with two labelled buttons; tapping one
    highlights it green, dims and locks the other; `alma.status`
    shows `learn_ask_seq` advanced and `learn_answer_label` = the

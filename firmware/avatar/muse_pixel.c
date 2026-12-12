@@ -1401,28 +1401,51 @@ static void draw_snowfall(float t)
     }
 }
 
-/* Wind: gust streaks sweeping across the screen margins, and a leaf. */
+/* Wind: fast gust streaks blowing left to right across the whole screen
+ * (over her body too, never over her face), a pink ribbon streaming off
+ * the bow, and flying specks. Everything stays on the grid. */
 static void draw_wind(const avatar_t *j, float t)
 {
-    for (int i = 0; i < 5; i++) {
-        float ph = fracf(t * (0.7f + 0.11f * i) + i * 0.23f);
-        int len = 5 + (i % 3) * 3;
-        int y = 8 + i * 9 + iround(sinf(t * 2.0f + i) * 1.0f);
-        int x = (i & 1) ? 1 + iround(ph * 12.0f) : 51 + iround(ph * 12.0f) - 13;
+    static const uint8_t ROW[8] = { 5, 12, 20, 29, 38, 46, 52, 58 };
+    for (int i = 0; i < 8; i++) {
+        int len = 10 + (i * 5) % 9;
+        float speed = 0.9f + 0.17f * (float)((i * 3) % 5);
+        float ph = fracf(t * speed + i * 0.318f);
+        int head = iround(ph * (float)(W + len)) - 1;   /* leading edge, left to right */
+        int y = ROW[i] + iround(sinf(t * 5.0f + i * 1.7f) * 1.0f);
         for (int k = 0; k < len; k++) {
-            if (x + k >= 0 && x + k < W && bayer(x + k, y) < 1.0f - (float)k / (len + 1)) {
-                px(x + k, y, C_G1);
+            int x = head - k;
+            if (x < 0 || x >= W) {
+                continue;
+            }
+            if (s_mask[y * W + x] == M_FACE) {
+                continue;                                  /* never cover her face */
+            }
+            if (bayer(x, y) < 1.0f - (float)k / (float)len) {
+                px(x, y, k < 3 ? C_WHITE : C_BH);
             }
         }
-        px(x + len, y + 1, C_G1);
+        if (i % 2 == 0 && head < W - 2 && head > 3) {      /* curl at the head of the gust */
+            px(head + 1, y - 1, C_BH);
+            px(head + 2, y - 2, C_BH);
+        }
     }
-    float ph = fracf(t * 0.4f);
-    int lx = 4 + iround(ph * 52.0f);
-    int ly = 14 + iround(sinf(ph * 12.0f) * 6.0f) + iround(ph * 14.0f);
-    px(lx, ly, C_YEL);
-    px(lx + 1, ly, C_YEL);
-    px(lx + 1, ly + 1, C_BOWD);
-    (void)j;
+    /* Bow ribbon streaming downwind. */
+    int top = iround(j->cy - j->b);
+    int cx = iround(j->cx);
+    for (int k = 0; k < 9; k++) {
+        int y = top + 2 + iround(sinf(t * 14.0f - k * 0.9f) * (0.4f + 0.18f * k));
+        px(cx + 4 + k, y, k < 5 ? C_BOW : C_BOWD);
+    }
+    /* Flying specks. */
+    for (int i = 0; i < 6; i++) {
+        float ph = fracf(t * (1.6f + 0.3f * (float)(i % 3)) + i * 0.41f);
+        int x = iround(ph * 66.0f) - 2;
+        int y = 8 + (i * 9) % 48 + iround(sinf(t * 6.0f + i) * 2.0f);
+        if (x >= 0 && x < W && s_mask[y * W + x] != M_FACE) {
+            px(x, y, C_BH);
+        }
+    }
 }
 
 /* Hungry: a small bowl beside her feet. */
@@ -1657,8 +1680,8 @@ void muse_pixel_render(const muse_pose_t *p)
         break;
     }
     if (outfit == ALMA_OUTFIT_WIND) {
-        lean += 1.5f;
-        bow_wiggle += sinf(t * 6.0f) * 1.0f;
+        lean += 2.5f + sinf(t * 3.0f) * 0.8f;   /* braces against a steady gust */
+        bow_wiggle += 1.5f + sinf(t * 10.0f) * 1.2f;
     }
     if (eff_mood == ALMA_MOOD_EXCITED) {
         hop = fabsf(sinf(t * 12.0f)) * 3.5f;

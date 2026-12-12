@@ -19,9 +19,13 @@
 // alma_spinner?|=open|=close|=spin:RPM|=reset-best,
 // alma_intentions?|=open|=close|=breathe|=done|=tick:1..3,
 // alma_pomodoro?|=open|=close, alma_location?|=refresh,
-// alma_learn?|=open|=close|=done|=level:0..6. There is deliberately
-// no alma_learn start line: a live call (and the microphone) is only
-// ever started by a physical tap on the Learn English panel.
+// alma_learn?|=open|=close|=done|=level:0..6|=ask:a|b[|c[|d]].
+// The ask line is the one place free text crosses: 2-4 answer-option
+// labels for the Learn English panel, validated character by
+// character in alma_learn_parse_ask() (short, strict whitelist, no
+// delimiter injection) before the line is accepted at all. There is
+// deliberately no alma_learn start line: a live call (and the
+// microphone) is only ever started by a physical tap on the panel.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -74,6 +78,7 @@ typedef enum {
     ALMA_DIAG_LEARN_CLOSE,     // "alma_learn=close"
     ALMA_DIAG_LEARN_DONE,      // "alma_learn=done" (a session finished)
     ALMA_DIAG_LEARN_LEVEL,     // "alma_learn=level:N" (N 0..6), in *outfit
+    ALMA_DIAG_LEARN_ASK,       // "alma_learn=ask:a|b[|c[|d]]" (labels validated)
 } alma_diag_action_t;
 
 // The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
@@ -124,9 +129,14 @@ typedef struct {
     int pomodoro_remaining_s;  // seconds left in the Pomodoro phase (0 = idle)
     int pomodoro_focus_done;   // focus sessions done in this set (0..4)
     const char *location;      // e.g. "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)", or NULL
-    const char *learn_state;   // "closed" / "modes" / "say", or NULL = closed
+    const char *learn_state;   // "closed" / "modes" / "say" / "ask", or NULL = closed
     const char *learn_level;   // "Auto" / "A1".."C2", or NULL = Auto
     int learn_sessions;        // finished Learn English sessions
+    uint32_t learn_ask_seq;    // tap-the-answer: last ask number, 0 = none yet
+    const char *learn_ask_options; // "ship|sheep", or NULL/"" = no ask yet
+    int learn_answer;          // tapped option index, -1 = none yet
+    uint32_t learn_answer_seq; // the ask_seq that was answered, 0 = none
+    const char *learn_answer_label; // the tapped label, or NULL/"" = none
 } alma_diag_status_t;
 
 // Format the status as compact human-readable text, one fact per line.

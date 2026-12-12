@@ -1,6 +1,7 @@
 // Alma remote diagnostics: allow-list parser + status formatter.
 // Pure C (see alma_diag.h). No ESP-IDF, no heap allocation, no I/O.
 #include "alma_diag.h"
+#include "alma_learn.h"   // alma_learn_parse_ask: the ask label rules
 
 #include <stdio.h>
 #include <string.h>
@@ -58,6 +59,19 @@ alma_diag_action_t alma_diag_parse(const char *line, int *outfit)
     if (strncmp(line, lv, ln) == 0 && line[ln] >= '0' && line[ln] <= '6' && line[ln + 1] == '\0') {
         if (outfit) *outfit = line[ln] - '0';
         return ALMA_DIAG_LEARN_LEVEL;
+    }
+    // "alma_learn=ask:a|b[|c[|d]]" — the one free-text line. The
+    // labels are validated in full here (alma_learn_parse_ask:
+    // 2-4 options, <=24 chars each, strict character whitelist, no
+    // empty labels, no delimiter injection) so an invalid ask is
+    // refused by the allow-list itself, never reaches the screen,
+    // and does not consume the console rate limit.
+    const char ak[] = "alma_learn=ask:";
+    size_t an = sizeof(ak) - 1;
+    if (strncmp(line, ak, an) == 0) {
+        alma_learn_ask_t ask;
+        if (!alma_learn_parse_ask(line + an, &ask)) return ALMA_DIAG_NONE;
+        return ALMA_DIAG_LEARN_ASK;
     }
     // "alma_intentions=tick:N" — exactly one digit, 1..3, nothing after it.
     const char ti[] = "alma_intentions=tick:";
@@ -132,6 +146,27 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
                  s->pomodoro_remaining_s % 60,
                  s->pomodoro_paused ? " paused" : "", s->pomodoro_focus_done);
     }
+    // Learn line: "closed level Auto sessions 0", or with a question
+    // outstanding/answered, e.g. "ask level B1 sessions 3 ask#4
+    // ship|sheep answer -" / "... answer sheep (#4)". The tutor
+    // polls this (or the JSON fields) for the tap outcome.
+    char learn_line[192];
+    if (s->learn_ask_seq > 0) {
+        snprintf(learn_line, sizeof(learn_line),
+                 "%s level %s sessions %d ask#%u %s answer %s",
+                 s->learn_state ? s->learn_state : "closed",
+                 s->learn_level ? s->learn_level : "Auto", s->learn_sessions,
+                 (unsigned)s->learn_ask_seq,
+                 (s->learn_ask_options && s->learn_ask_options[0])
+                     ? s->learn_ask_options : "?",
+                 (s->learn_answer >= 0 && s->learn_answer_label
+                  && s->learn_answer_label[0])
+                     ? s->learn_answer_label : "-");
+    } else {
+        snprintf(learn_line, sizeof(learn_line), "%s level %s sessions %d",
+                 s->learn_state ? s->learn_state : "closed",
+                 s->learn_level ? s->learn_level : "Auto", s->learn_sessions);
+    }
     // One fact per line, in a fixed order, so a human (or Muse) can scan it
     // and so a missing field is obvious rather than silently absent.
     snprintf(buf, cap,
@@ -145,7 +180,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              "spinner best %u rpm %s\n"
              "intentions %s %d/3 ticks\n"
              "pomodoro %s\n"
-             "learn %s level %s sessions %d\n"
+             "learn %s\n"
              "outfit %s (%d)\n"
              "weather %s (age %llds)\n"
              "location %s\n"
@@ -167,8 +202,7 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              (unsigned)s->spinner_best_rpm, s->spinner_open ? "(open)" : "(closed)",
              s->intentions_state ? s->intentions_state : "idle", s->intentions_ticks,
              pomodoro_line,
-             s->learn_state ? s->learn_state : "closed",
-             s->learn_level ? s->learn_level : "Auto", s->learn_sessions,
+             learn_line,
              alma_diag_outfit_name(s->outfit), s->outfit,
              (s->weather_last && s->weather_last[0]) ? s->weather_last : "not fetched yet",
              (long long)s->weather_age_s,

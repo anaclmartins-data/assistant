@@ -15,7 +15,7 @@ run "weather (mapping + parser regression)" \
     bash -c 'gcc -Wall -Wextra -I firmware/src tests/alma_weather_test.c -o /tmp/alma_weather_test && /tmp/alma_weather_test'
 
 run "diagnostics (console allow-list + status)" \
-    bash -c 'gcc -Wall -Wextra -Werror -DALMA_WEATHER_HOST_TEST -I firmware/src firmware/src/alma_diag.c firmware/src/alma_weather.c tests/alma_diag_test.c -o /tmp/alma_diag_test && /tmp/alma_diag_test'
+    bash -c 'gcc -Wall -Wextra -Werror -DALMA_WEATHER_HOST_TEST -DALMA_LEARN_HOST_TEST -I firmware/src firmware/src/alma_diag.c firmware/src/alma_weather.c firmware/src/alma_learn.c tests/alma_diag_test.c -o /tmp/alma_diag_test && /tmp/alma_diag_test'
 
 run "handling (flip to tumble + plug surprise)" \
     bash -c 'gcc -Wall -Werror -DALMA_HANDLE_HOST_TEST -I firmware/src firmware/src/alma_handle.c tests/alma_handle_test.c -o /tmp/alma_handle_test && /tmp/alma_handle_test'
@@ -47,7 +47,7 @@ run "outfit (choice names + weather arbitration + picker state)" \
 run "pomodoro (timer cycle + long break + pause/cancel + settings v7)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_pomodoro_test.c -o /tmp/alma_pomodoro_test && /tmp/alma_pomodoro_test'
 
-run "learn English (modes + phrases + level + panel state)" \
+run "learn English (modes + phrases + level + panel/ask state + label parser)" \
     bash -c 'gcc -Wall -Wextra -Werror -I firmware/src tests/alma_learn_test.c -o /tmp/alma_learn_test && /tmp/alma_learn_test'
 
 run "location (geo parse + fallback chain + URL + retry)" \

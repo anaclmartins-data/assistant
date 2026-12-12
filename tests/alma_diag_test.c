@@ -1,8 +1,9 @@
 // Host test for Alma remote diagnostics (alma_diag.c): the console
 // allow-list parser, outfit names and status formatting. Pure C, no ESP-IDF:
-//   gcc -Wall -Wextra -Werror -DALMA_WEATHER_HOST_TEST -I firmware/src firmware/src/alma_diag.c firmware/src/alma_weather.c tests/alma_diag_test.c -o /tmp/alma_diag_test && /tmp/alma_diag_test
-// (alma_weather.c is compiled too, to prove the new getter still builds in
-// host-test mode; its ESP-only parts are excluded there.)
+//   gcc -Wall -Wextra -Werror -DALMA_WEATHER_HOST_TEST -DALMA_LEARN_HOST_TEST -I firmware/src firmware/src/alma_diag.c firmware/src/alma_weather.c firmware/src/alma_learn.c tests/alma_diag_test.c -o /tmp/alma_diag_test && /tmp/alma_diag_test
+// (alma_weather.c and alma_learn.c are compiled too: the weather getter
+// must still build in host-test mode, and the ask allow-list delegates
+// label validation to alma_learn_parse_ask.)
 // Run the whole suite with: bash tests/run_tests.sh
 #include <stdio.h>
 #include <string.h>
@@ -106,6 +107,28 @@ int main(void)
     CHECK(alma_diag_parse("alma_learn=start", &o) == ALMA_DIAG_NONE, "learn start refused (call is tap-only)");
     CHECK(alma_diag_parse("alma_learn=call", &o) == ALMA_DIAG_NONE, "learn call refused");
     CHECK(alma_diag_parse("alma_learn=open ", &o) == ALMA_DIAG_NONE, "learn trailing space refused");
+    // Tap-the-answer: the one free-text line, labels validated in full.
+    CHECK(alma_diag_parse("alma_learn=ask:ship|sheep", &o) == ALMA_DIAG_LEARN_ASK, "learn ask two options");
+    CHECK(alma_diag_parse("alma_learn=ask:depend on|depend of|depend in", &o) == ALMA_DIAG_LEARN_ASK, "learn ask three options with spaces");
+    CHECK(alma_diag_parse("alma_learn=ask:a|b|c|d", &o) == ALMA_DIAG_LEARN_ASK, "learn ask four options");
+    CHECK(alma_diag_parse("alma_learn=ask:don't|do not", &o) == ALMA_DIAG_LEARN_ASK, "learn ask apostrophe label");
+    CHECK(alma_diag_parse("alma_learn=ask:ship", &o) == ALMA_DIAG_NONE, "learn ask one option refused");
+    CHECK(alma_diag_parse("alma_learn=ask:a|b|c|d|e", &o) == ALMA_DIAG_NONE, "learn ask five options refused");
+    CHECK(alma_diag_parse("alma_learn=ask:", &o) == ALMA_DIAG_NONE, "learn ask empty refused");
+    CHECK(alma_diag_parse("alma_learn=ask:ship|", &o) == ALMA_DIAG_NONE, "learn ask trailing bar refused");
+    CHECK(alma_diag_parse("alma_learn=ask:|sheep", &o) == ALMA_DIAG_NONE, "learn ask leading bar refused");
+    CHECK(alma_diag_parse("alma_learn=ask:ship||sheep", &o) == ALMA_DIAG_NONE, "learn ask empty label refused");
+    CHECK(alma_diag_parse("alma_learn=ask:ship|sheep ", &o) == ALMA_DIAG_NONE, "learn ask trailing space refused");
+    CHECK(alma_diag_parse("alma_learn=ask:ship |sheep", &o) == ALMA_DIAG_NONE, "learn ask space before bar refused");
+    CHECK(alma_diag_parse("alma_learn=ask:actually|currently;rm", &o) == ALMA_DIAG_NONE, "learn ask semicolon refused");
+    CHECK(alma_diag_parse("alma_learn=ask:a=b|c", &o) == ALMA_DIAG_NONE, "learn ask equals refused");
+    CHECK(alma_diag_parse("alma_learn=ask:<b>|sheep", &o) == ALMA_DIAG_NONE, "learn ask angle brackets refused");
+    CHECK(alma_diag_parse("alma_learn=ask:atualmente|currently", &o) == ALMA_DIAG_LEARN_ASK, "learn ask unaccented Portuguese ok");
+    CHECK(alma_diag_parse("alma_learn=ask:nao|sim", &o) == ALMA_DIAG_LEARN_ASK, "learn ask plain labels ok");
+    CHECK(alma_diag_parse("alma_learn=ask:n\xc3\xa3o|sim", &o) == ALMA_DIAG_NONE, "learn ask accented label refused (font has no Latin-1)");
+    CHECK(alma_diag_parse("alma_learn=ask:abcdefghijklmnopqrstuvwxy|sheep", &o) == ALMA_DIAG_NONE, "learn ask 25-char label refused");
+    CHECK(alma_diag_parse("alma_learn=ask:abcdefghijklmnopqrstuvwx|sheep", &o) == ALMA_DIAG_LEARN_ASK, "learn ask 24-char label ok");
+    CHECK(alma_diag_parse("alma_learn=ask:ship|sheep\n", &o) == ALMA_DIAG_NONE, "learn ask newline refused");
     CHECK(alma_diag_parse("alma_pomodoro=pause", &o) == ALMA_DIAG_NONE, "pomodoro pause refused (tap pauses)");
     CHECK(alma_diag_parse("alma_pomodoro=25", &o) == ALMA_DIAG_NONE, "pomodoro length write refused");
     CHECK(alma_diag_parse("alma_pomodoro=open ", &o) == ALMA_DIAG_NONE, "pomodoro trailing space refused");
@@ -152,6 +175,13 @@ int main(void)
     s.learn_state = "modes"; s.learn_level = "B1"; s.learn_sessions = 12;
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "learn modes level B1 sessions 12") != NULL, "status has learn modes/B1/12 line");
+    s.learn_state = "ask"; s.learn_ask_seq = 4; s.learn_ask_options = "ship|sheep";
+    s.learn_answer = -1; s.learn_answer_seq = 3; s.learn_answer_label = "";
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "learn ask level B1 sessions 12 ask#4 ship|sheep answer -") != NULL, "status has learn ask outstanding line");
+    s.learn_answer = 1; s.learn_answer_seq = 4; s.learn_answer_label = "sheep";
+    alma_diag_format_status(buf, sizeof(buf), &s);
+    CHECK(strstr(buf, "learn ask level B1 sessions 12 ask#4 ship|sheep answer sheep") != NULL, "status has learn ask answered line");
     s.location = "Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)";
     alma_diag_format_status(buf, sizeof(buf), &s);
     CHECK(strstr(buf, "location Lagos, Portugal 37.10,-8.67 (auto, detected 2h ago)") != NULL, "status has detected location line");

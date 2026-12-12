@@ -13,10 +13,12 @@
 // only flip state or start a task (weather fetch, update check); the heavy
 // work already happens on their own tasks. Never map flash here.
 //
-// Safety: alma.console accepts ONLY the exact lines alma_diag_parse()
-// allows. Anything else is refused with an error, never executed. Accepted
-// lines are also rate-limited to one per 2 s. There is no shell and no
-// arbitrary code path anywhere in this file.
+// Safety: alma.console accepts ONLY the lines alma_diag_parse()
+// allows (exact matches, plus the one parameterised free-text line
+// alma_learn=ask:a|b whose labels are validated in full by the
+// parser). Anything else is refused with an error, never executed.
+// Accepted lines are also rate-limited to one per 2 s. There is no
+// shell and no arbitrary code path anywhere in this file.
 #include "esp_wifi.h"
 
 extern "C" {
@@ -100,6 +102,26 @@ void fill_status(cJSON *payload)
     cJSON_AddNumberToObject(payload, "learn_level", (double)alma_learn_level());
     cJSON_AddStringToObject(payload, "learn_level_name", alma_learn_level_name(alma_learn_level()));
     cJSON_AddNumberToObject(payload, "learn_sessions", (double)alma_learn_sessions());
+    // Tap-the-answer outcome: the tutor sends alma_learn=ask:a|b,
+    // notes learn_ask_seq, then polls here until learn_answer_seq
+    // matches it. learn_answer_index is -1 until she taps.
+    cJSON_AddNumberToObject(payload, "learn_ask_seq", (double)alma_learn_ask_seq());
+    {
+        cJSON *options = cJSON_CreateArray();
+        for (int i = 0; i < alma_learn_ask_count(); i++) {
+            char label[ALMA_LEARN_LABEL_MAX + 1];
+            alma_learn_ask_label(i, label, sizeof(label));
+            cJSON_AddItemToArray(options, cJSON_CreateString(label));
+        }
+        cJSON_AddItemToObject(payload, "learn_ask_options", options);
+    }
+    cJSON_AddNumberToObject(payload, "learn_answer_index", (double)alma_learn_answer());
+    {
+        char picked[ALMA_LEARN_LABEL_MAX + 1];
+        alma_learn_answer_label(picked, sizeof(picked));
+        cJSON_AddStringToObject(payload, "learn_answer_label", picked);
+    }
+    cJSON_AddNumberToObject(payload, "learn_answer_seq", (double)alma_learn_answer_seq());
     char location[160];
     alma_location_status(location, sizeof(location));
     cJSON_AddStringToObject(payload, "location", location);
@@ -155,6 +177,15 @@ void fill_status(cJSON *payload)
     s.learn_state = alma_learn_state_name(alma_learn_state());
     s.learn_level = alma_learn_level_name(alma_learn_level());
     s.learn_sessions = alma_learn_sessions();
+    char learn_options[ALMA_LEARN_ASK_MAX_OPTIONS * (ALMA_LEARN_LABEL_MAX + 1)];
+    alma_learn_ask_options(learn_options, sizeof(learn_options));
+    char learn_picked[ALMA_LEARN_LABEL_MAX + 1];
+    alma_learn_answer_label(learn_picked, sizeof(learn_picked));
+    s.learn_ask_seq = alma_learn_ask_seq();
+    s.learn_ask_options = learn_options;
+    s.learn_answer = alma_learn_answer();
+    s.learn_answer_seq = alma_learn_answer_seq();
+    s.learn_answer_label = learn_picked;
     char text[1024];
     alma_diag_format_status(text, sizeof(text), &s);
     cJSON_AddStringToObject(payload, "text", text);
@@ -224,6 +255,7 @@ const char *action_name(alma_diag_action_t a)
     case ALMA_DIAG_LEARN_CLOSE: return "alma_learn=close";
     case ALMA_DIAG_LEARN_DONE: return "alma_learn=done";
     case ALMA_DIAG_LEARN_LEVEL: return "alma_learn=level:N";
+    case ALMA_DIAG_LEARN_ASK: return "alma_learn=ask:a|b";
     default: return "none";
     }
 }
@@ -237,6 +269,8 @@ static void alma_register_commands(cJSON *commands)
                 "signal, heap, her four needs, mood, sleeping, growth stage and age, "
                 "current outfit, the weather module's last fetch result and its age, "
                 "her detected/manual location (or that none is known yet), "
+                "Learn English state/level/sessions and the tap-the-answer outcome "
+                "(learn_ask_seq, learn_ask_options, learn_answer_index/label/seq), "
                 "battery percentage/millivolts/charging/level, the settings portal "
                 "URL, and the wireless-update state. No parameters. Use this first when "
                 "something about Alma looks wrong on the device.",
@@ -246,7 +280,9 @@ static void alma_register_commands(cJSON *commands)
                           string_param("One allow-listed console line, e.g. "
                                        "\"alma_weather=refresh\", \"alma_pet=outfit:3\", "
                                        "\"alma_pet=feed\", \"alma_pet?\", \"alma_weather?\", "
-                                       "\"alma_update=check\". Anything else is refused."));
+                                       "\"alma_update=check\", or for Learn English "
+                                       "tap-the-answer \"alma_learn=ask:ship|sheep\" "
+                                       "(2-4 short labels). Anything else is refused."));
     add_command(commands, "alma.console",
                 "Run one allow-listed Alma console line remotely (the same lines the "
                 "USB serial console takes) and return the fresh status afterwards. "
@@ -337,9 +373,12 @@ static bool alma_invoke(const char *command, cJSON *params,
             break;
         case ALMA_DIAG_LEARN_STATUS: case ALMA_DIAG_LEARN_OPEN:
         case ALMA_DIAG_LEARN_CLOSE: case ALMA_DIAG_LEARN_DONE:
-        case ALMA_DIAG_LEARN_LEVEL:
-            // Panel/level/session-done only: no console line starts a
-            // call, so the microphone can never be opened remotely.
+        case ALMA_DIAG_LEARN_LEVEL: case ALMA_DIAG_LEARN_ASK:
+            // Panel/level/session-done/answer-buttons only: no console
+            // line starts a call, so the microphone can never be
+            // opened remotely. An ask the device refuses (asleep,
+            // another panel owns the face) reports handled=false and
+            // leaves learn_ask_seq unchanged in the fresh status.
             handled = alma_learn_console(line);
             break;
         case ALMA_DIAG_PORTAL_STATUS:

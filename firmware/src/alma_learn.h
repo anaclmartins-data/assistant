@@ -29,10 +29,20 @@
 //     and Ana says it first when the call connects; the cloud prompt
 //     keys on that phrase. The firmware hears THAT she is speaking,
 //     never WHAT she says — it does not transcribe, quiz, or score.
-//     Tap-the-answer exercises are therefore spoken-answer in v1:
-//     there is no channel for the cloud to put option labels on this
-//     panel (the remote console is an exact-match allow-list, no
-//     free text), and faking unlabelled buttons would be worse.
+//   - TAP-THE-ANSWER (added 2026-12-12, Ana asked why it was not
+//     possible): the console allow-list gained one parameterised
+//     line, alma_learn=ask:ship|sheep, carrying 2-4 option labels.
+//     The labels are display-only text and are sanitised hard before
+//     anything renders (see alma_learn_parse_ask): short, a strict
+//     character whitelist the panel font can actually draw, no
+//     delimiter injection; an invalid line is refused whole. The
+//     ask opens an answer panel of tappable buttons (mid-call the
+//     panel is closed, so the ask opens it); a tap records the
+//     answer, highlights the button and locks the rest. The cloud
+//     tutor reads the answer back from alma.status (learn_ask_seq /
+//     learn_answer_*), so it can tell a fresh answer from a stale
+//     one. An ask is refused while she is asleep or another panel
+//     owns the face — the tutor then falls back to spoken answers.
 //   - IN MUSE (the cloud; prompts/alma-english-learning.md): the
 //     tutor. Level-adaptive (CEFR A1-C2), English as the working
 //     language with brief European Portuguese only when she is
@@ -47,12 +57,15 @@
 //
 // Safety: a call is only ever started by a physical tap on the
 // panel. The remote/console lines can open/close the panel, set the
-// level, and mark a session done — they cannot start a call or open
-// the microphone remotely.
+// level, mark a session done, and show answer buttons — they cannot
+// start a call or open the microphone remotely. The ask labels are
+// the only free text the console accepts anywhere, and they are
+// validated character by character before they can reach the screen.
 //
-// The pure part (modes, phrases, level names, menu value, panel
-// state machine) is host-tested; the ESP part (LVGL panel, call
-// start, settings writes, reward, console) is thin glue over it.
+// The pure part (modes, phrases, level names, menu value, ask label
+// parser, panel/ask state machine) is host-tested; the ESP part
+// (LVGL panel, call start, settings writes, reward, console) is
+// thin glue over it.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -94,11 +107,47 @@ void alma_learn_menu_value(int level, int sessions, char *buf, size_t cap);
 // Session count after a finished session (clamped, never negative).
 int alma_learn_sessions_after_done(int sessions);
 
+// Tap-the-answer options (pure, host-tested). The cloud tutor sends
+// one console line, alma_learn=ask:ship|sheep; the labels become
+// tappable buttons and the tap is read back from alma.status.
+//
+// Sanitisation is the whole point of this parser: labels are the
+// only free text the console accepts, and they must never break the
+// UI or be interpreted as anything but display text. Rules:
+//   - 2..4 options, separated by single '|' characters;
+//   - each label 1..ALMA_LEARN_LABEL_MAX characters;
+//   - characters only from A-Z a-z 0-9 and space ' - . , ? !
+//     (the panel font, LVGL's built-in Montserrat, covers printable
+//     ASCII plus symbols but no Latin-1 letters, so Portuguese
+//     accents like ã/ç/é would draw as missing-glyph boxes and are
+//     refused cleanly instead; the tutor writes options without
+//     accents — English options rarely need them);
+//   - a label starts with a letter or digit, ends with a letter,
+//     digit or . ? !, and has no leading/trailing or double spaces
+//     (single internal spaces are fine: "depend on");
+//   - no control characters, no empty labels, no delimiter games.
+// Anything else is refused whole: nothing is rendered, the previous
+// ask/answer state is untouched. 24 characters fits the 280 px
+// button in Montserrat 14 on one line.
+#define ALMA_LEARN_ASK_MIN_OPTIONS 2
+#define ALMA_LEARN_ASK_MAX_OPTIONS 4
+#define ALMA_LEARN_LABEL_MAX 24
+
+typedef struct {
+    int count;  // 0 = no ask yet, else 2..4
+    char label[ALMA_LEARN_ASK_MAX_OPTIONS][ALMA_LEARN_LABEL_MAX + 1];
+} alma_learn_ask_t;
+
+// Parse the text after "alma_learn=ask:" into *out. True only when
+// every rule above holds; on false *out is left untouched.
+bool alma_learn_parse_ask(const char *args, alma_learn_ask_t *out);
+
 // The panel state machine (pure, host-tested).
 typedef enum {
     ALMA_LEARN_CLOSED,  // no panel
     ALMA_LEARN_MODES,   // the four modes + level button
     ALMA_LEARN_SAY,     // the phrase to say + Start call / Back
+    ALMA_LEARN_ASK,     // tap-the-answer buttons from the cloud tutor
 } alma_learn_state_t;
 
 typedef enum {
@@ -107,16 +156,27 @@ typedef enum {
     ALMA_LEARN_EV_PICK,   // a mode button (ctx->mode)
     ALMA_LEARN_EV_BACK,   // Back from the phrase to the modes
     ALMA_LEARN_EV_START,  // Start call button (physical tap only)
+    ALMA_LEARN_EV_ASK,    // console =ask:... (ctx->ask, already parsed)
+    ALMA_LEARN_EV_ANSWER, // an answer button tap (ctx->answer)
 } alma_learn_event_t;
 
 typedef struct {
-    bool sleeping;  // pet asleep: the panel does not open
-    int mode;       // for EV_PICK: the tapped mode
+    bool sleeping;                  // pet asleep: the panel does not open
+    int mode;                       // for EV_PICK: the tapped mode
+    const alma_learn_ask_t *ask;    // for EV_ASK: the parsed options
+    int answer;                     // for EV_ANSWER: the tapped index
 } alma_learn_ctx_t;
 
 typedef struct {
     alma_learn_state_t state;
     int mode;       // the picked mode (valid in SAY), else -1
+    // Tap-the-answer bookkeeping. Retained after the panel closes so
+    // the tutor can still read the outcome from alma.status; a new
+    // ask replaces the options and clears the answer.
+    alma_learn_ask_t ask;   // last ask shown (count 0 = none yet)
+    uint32_t ask_seq;       // +1 per accepted ask; 0 = none yet
+    int answer;             // tapped index for ask_seq, -1 = none yet
+    uint32_t answer_seq;    // the ask_seq that was answered, 0 = none
 } alma_learn_t;
 
 #define ALMA_LEARN_ACT_NONE       0u
@@ -124,13 +184,17 @@ typedef struct {
 #define ALMA_LEARN_ACT_SHOW_SAY   (1u << 1)  // build/refresh the phrase panel
 #define ALMA_LEARN_ACT_CLOSE      (1u << 2)  // tear the panel down
 #define ALMA_LEARN_ACT_START_CALL (1u << 3)  // start the live call (tap only)
+#define ALMA_LEARN_ACT_SHOW_ASK   (1u << 4)  // build/refresh the answer panel
 
 typedef uint32_t alma_learn_actions_t;
 
 void alma_learn_init_state(alma_learn_t *s);
 // Pure state machine. Updates *s, returns the actions for the caller.
 // Opening while asleep does nothing; picking an invalid mode does
-// nothing; START only works from the phrase panel.
+// nothing; START only works from the phrase panel. ASK opens the
+// answer panel from any state (mid-call the panel is closed, so the
+// ask itself opens it) but never while asleep; ANSWER records the
+// first tap only and locks the buttons until the next ask.
 alma_learn_actions_t alma_learn_step(alma_learn_t *s, alma_learn_event_t ev,
                                      const alma_learn_ctx_t *ctx);
 
@@ -157,6 +221,22 @@ alma_learn_state_t alma_learn_state(void);
 int alma_learn_mode(void);      // picked mode, -1 when none
 int alma_learn_level(void);     // persisted level, 0 = Auto
 int alma_learn_sessions(void);  // persisted finished-session count
-// >alma_learn? |=open|=close|=done|=level:0..6. Never starts a call.
+// Tap-the-answer outcome for diagnostics/status. The tutor sends
+// alma_learn=ask:..., notes learn_ask_seq from the console reply's
+// fresh status, then polls alma.status until learn_answer_seq
+// matches it (answered) or it gives up and falls back to spoken.
+uint32_t alma_learn_ask_seq(void);     // 0 = no ask yet
+int alma_learn_answer(void);           // tapped index, -1 = none yet
+uint32_t alma_learn_answer_seq(void);  // answered ask_seq, 0 = none
+int alma_learn_ask_count(void);        // options in the last ask, 0 = none
+// "ship|sheep" for the last ask, "" when none. Never overflows.
+void alma_learn_ask_options(char *buf, size_t cap);
+// The tapped label, "" when unanswered. Never overflows.
+void alma_learn_answer_label(char *buf, size_t cap);
+// One option label by index, "" when out of range (for JSON status).
+void alma_learn_ask_label(int index, char *buf, size_t cap);
+// >alma_learn? |=open|=close|=done|=level:0..6|=ask:a|b[|c[|d]].
+// Never starts a call. An ask returns false (refused) when the
+// labels are invalid, she is asleep, or another panel owns the face.
 bool alma_learn_console(const char *line);
 #endif

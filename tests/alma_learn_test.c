@@ -143,6 +143,130 @@ int main(void)
     CHECK(!strcmp(alma_learn_state_name(ALMA_LEARN_CLOSED), "closed"), "state name closed");
     CHECK(!strcmp(alma_learn_state_name(ALMA_LEARN_MODES), "modes"), "state name modes");
     CHECK(!strcmp(alma_learn_state_name(ALMA_LEARN_SAY), "say"), "state name say");
+    CHECK(!strcmp(alma_learn_state_name(ALMA_LEARN_ASK), "ask"), "state name ask");
+
+    /* Tap-the-answer label parser: the sanitisation rules. */
+    alma_learn_ask_t ask;
+    memset(&ask, 0, sizeof(ask));
+    CHECK(alma_learn_parse_ask("ship|sheep", &ask) && ask.count == 2
+          && !strcmp(ask.label[0], "ship") && !strcmp(ask.label[1], "sheep"),
+          "ask parses two options");
+    CHECK(alma_learn_parse_ask("depend on|depend of|depend in", &ask)
+          && ask.count == 3 && !strcmp(ask.label[0], "depend on"),
+          "ask parses three options with internal spaces");
+    CHECK(alma_learn_parse_ask("a|b|c|d", &ask) && ask.count == 4,
+          "ask parses four options");
+    CHECK(alma_learn_parse_ask("don't|do not", &ask), "ask apostrophe ok");
+    CHECK(alma_learn_parse_ask("well-known|famous", &ask), "ask hyphen ok");
+    CHECK(alma_learn_parse_ask("thirteen|thirty", &ask), "ask number words ok");
+    CHECK(alma_learn_parse_ask("15|50", &ask), "ask digit labels ok");
+    CHECK(alma_learn_parse_ask("I have done it.|I did it yesterday.", &ask),
+          "ask sentence options with full stops ok");
+    CHECK(alma_learn_parse_ask("Where is it?|Where it is?", &ask),
+          "ask question options ok");
+    CHECK(alma_learn_parse_ask("abcdefghijklmnopqrstuvwx|sheep", &ask),
+          "ask 24-char label ok");
+    CHECK(!alma_learn_parse_ask("ship", &ask), "ask one option refused");
+    CHECK(!alma_learn_parse_ask("a|b|c|d|e", &ask), "ask five options refused");
+    CHECK(!alma_learn_parse_ask("", &ask), "ask empty refused");
+    CHECK(!alma_learn_parse_ask(NULL, &ask), "ask NULL refused");
+    CHECK(!alma_learn_parse_ask("ship|sheep", NULL), "ask NULL out refused");
+    CHECK(!alma_learn_parse_ask("ship|", &ask), "ask trailing bar refused");
+    CHECK(!alma_learn_parse_ask("|sheep", &ask), "ask leading bar refused");
+    CHECK(!alma_learn_parse_ask("ship||sheep", &ask), "ask empty label refused");
+    CHECK(!alma_learn_parse_ask("abcdefghijklmnopqrstuvwxy|sheep", &ask),
+          "ask 25-char label refused");
+    CHECK(!alma_learn_parse_ask(" ship|sheep", &ask), "ask leading space refused");
+    CHECK(!alma_learn_parse_ask("ship |sheep", &ask), "ask space before bar refused");
+    CHECK(!alma_learn_parse_ask("ship|sheep ", &ask), "ask trailing space refused");
+    CHECK(!alma_learn_parse_ask("depend  on|depend of", &ask),
+          "ask double space refused");
+    CHECK(!alma_learn_parse_ask("-ship|sheep", &ask), "ask leading hyphen refused");
+    CHECK(!alma_learn_parse_ask("'ship|sheep", &ask), "ask leading apostrophe refused");
+    CHECK(!alma_learn_parse_ask("ship-|sheep", &ask), "ask trailing hyphen refused");
+    CHECK(!alma_learn_parse_ask("dogs'|cats", &ask), "ask trailing apostrophe refused");
+    CHECK(!alma_learn_parse_ask("ship;sheep|sheep", &ask), "ask semicolon refused");
+    CHECK(!alma_learn_parse_ask("a=b|c", &ask), "ask equals refused");
+    CHECK(!alma_learn_parse_ask("a:b|c", &ask), "ask colon refused");
+    CHECK(!alma_learn_parse_ask("<ship>|sheep", &ask), "ask angle brackets refused");
+    CHECK(!alma_learn_parse_ask("ship\"|sheep", &ask), "ask quote refused");
+    CHECK(!alma_learn_parse_ask("ship\\|sheep", &ask), "ask backslash refused");
+    CHECK(!alma_learn_parse_ask("ship/sink|sheep", &ask), "ask slash refused");
+    CHECK(!alma_learn_parse_ask("ship|sheep\n", &ask), "ask newline refused");
+    CHECK(!alma_learn_parse_ask("ship\t|sheep", &ask), "ask tab refused");
+    CHECK(!alma_learn_parse_ask("n\xc3\xa3o|sim", &ask),
+          "ask accented label refused (font has no Latin-1 letters)");
+    CHECK(!alma_learn_parse_ask("caf\xc3\xa9|tea", &ask),
+          "ask e-acute refused");
+    /* A refused parse leaves the previous ask untouched. */
+    alma_learn_parse_ask("ship|sheep", &ask);
+    CHECK(!alma_learn_parse_ask("bad;label|sheep", &ask)
+          && ask.count == 2 && !strcmp(ask.label[0], "ship"),
+          "refused parse leaves previous ask untouched");
+
+    /* Ask/answer state machine. */
+    alma_learn_t q;
+    alma_learn_init_state(&q);
+    CHECK(q.ask.count == 0 && q.ask_seq == 0 && q.answer == -1
+          && q.answer_seq == 0, "ask state starts empty");
+    alma_learn_ask_t ship_sheep;
+    alma_learn_parse_ask("ship|sheep", &ship_sheep);
+    alma_learn_ctx_t ask_ctx = { .sleeping = false, .mode = -1,
+                                 .ask = &ship_sheep, .answer = -1 };
+    alma_learn_ctx_t ask_asleep = { .sleeping = true, .mode = -1,
+                                    .ask = &ship_sheep, .answer = -1 };
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ASK, &ask_asleep) == ALMA_LEARN_ACT_NONE
+          && q.state == ALMA_LEARN_CLOSED && q.ask_seq == 0,
+          "ask while asleep refused");
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ASK, &awake) == ALMA_LEARN_ACT_NONE
+          && q.ask_seq == 0, "ask with no options refused");
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ASK, &ask_ctx) == ALMA_LEARN_ACT_SHOW_ASK
+          && q.state == ALMA_LEARN_ASK && q.ask_seq == 1 && q.answer == -1,
+          "ask opens the answer panel from closed (mid-call)");
+    alma_learn_ctx_t ans_bad = { .sleeping = false, .mode = -1,
+                                 .ask = NULL, .answer = 2 };
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ANSWER, &ans_bad) == ALMA_LEARN_ACT_NONE
+          && q.answer == -1, "answer index out of range ignored");
+    alma_learn_ctx_t ans1 = { .sleeping = false, .mode = -1,
+                              .ask = NULL, .answer = 1 };
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ANSWER, &ans1) == ALMA_LEARN_ACT_SHOW_ASK
+          && q.answer == 1 && q.answer_seq == 1,
+          "tap records the answer and its sequence");
+    alma_learn_ctx_t ans0 = { .sleeping = false, .mode = -1,
+                              .ask = NULL, .answer = 0 };
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ANSWER, &ans0) == ALMA_LEARN_ACT_NONE
+          && q.answer == 1, "second tap ignored (buttons locked)");
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_PICK, &pick) == ALMA_LEARN_ACT_NONE
+          && q.state == ALMA_LEARN_ASK, "mode pick over ask panel ignored");
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_START, &awake) == ALMA_LEARN_ACT_NONE
+          && q.state == ALMA_LEARN_ASK, "start over ask panel ignored");
+    /* A new ask replaces the options and clears the answer. */
+    alma_learn_ask_t traps;
+    alma_learn_parse_ask("depend on|depend of|depend in", &traps);
+    alma_learn_ctx_t ask2_ctx = { .sleeping = false, .mode = -1,
+                                  .ask = &traps, .answer = -1 };
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ASK, &ask2_ctx) == ALMA_LEARN_ACT_SHOW_ASK
+          && q.ask_seq == 2 && q.answer == -1 && q.answer_seq == 1
+          && q.ask.count == 3,
+          "new ask clears the old answer, sequence advances");
+    /* X closes; the outcome record is retained for status polling. */
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_CLOSE, &awake) == ALMA_LEARN_ACT_CLOSE
+          && q.state == ALMA_LEARN_CLOSED && q.ask_seq == 2 && q.ask.count == 3,
+          "X closes ask panel, record retained");
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ANSWER, &ans0) == ALMA_LEARN_ACT_NONE,
+          "answer tap after close ignored");
+    /* Ask over the modes/phrase panels replaces them. */
+    alma_learn_step(&q, ALMA_LEARN_EV_OPEN, &awake);
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ASK, &ask_ctx) == ALMA_LEARN_ACT_SHOW_ASK
+          && q.state == ALMA_LEARN_ASK && q.ask_seq == 3,
+          "ask over modes panel replaces it");
+    alma_learn_step(&q, ALMA_LEARN_EV_CLOSE, &awake);
+    alma_learn_step(&q, ALMA_LEARN_EV_OPEN, &awake);
+    alma_learn_step(&q, ALMA_LEARN_EV_PICK, &pick);
+    CHECK(q.state == ALMA_LEARN_SAY
+          && alma_learn_step(&q, ALMA_LEARN_EV_ASK, &ask_ctx) == ALMA_LEARN_ACT_SHOW_ASK
+          && q.state == ALMA_LEARN_ASK,
+          "ask over phrase panel replaces it");
 
     printf("%d checks, %d failures\n", s_checks, s_failures);
     return s_failures ? 1 : 0;

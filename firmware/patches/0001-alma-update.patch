@@ -432,7 +432,7 @@ index 1b75bc0..c8b0238 100644
      // pressed in the first 3 s and held 10 s. Watched from here, the boot's
      // start, so the window is still open; the key is read raw as in SAFE.
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3687f5d..55abd07 100644
+index 3687f5d..8f0083a 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
 @@ -18,6 +18,18 @@
@@ -468,7 +468,7 @@ index 3687f5d..55abd07 100644
 +    if (alma_spinner_console(line)) return true;   // Alma: >alma_spinner?|=open|=close|=spin:RPM|=reset-best
 +    if (alma_pomodoro_console(line)) return true;  // Alma: >alma_pomodoro?|=open|=close
 +    if (alma_location_console(line)) return true;  // Alma: >alma_location?|=refresh
-+    if (alma_learn_console(line)) return true;     // Alma: >alma_learn?|=open|=close|=done|=level:0..6
++    if (alma_learn_console(line)) return true;     // Alma: >alma_learn?|=open|=close|=done|=level:0..6|=ask:a|b
 +    if (alma_update_console(line)) return true;   // Alma: >alma_update=check|install, >alma_update?
      if (!strcmp(line, "version")) {
          // The web flasher reads the version back before it says Done.

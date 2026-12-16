@@ -52,6 +52,17 @@ targeted fixes. At C1-C2, nuance: register, collocation, idiom,
 precision — she wants to sound like herself, only more so. Never
 Brazilian Portuguese forms.
 
+### Every exercise starts in Portuguese at A1 (Ana, 16 Dec 2026)
+
+Pronunciation was observed starting in English. Hard rule: at A1 —
+and at Auto until the level is known to be higher — EVERY mode
+(Conversation, Pronunciation, Word traps, Listening) opens in
+European Portuguese: greeting, what we are going to do, and the
+first instruction, all in Portuguese. The first English the learner
+hears is the exercise material itself, introduced in Portuguese.
+Never open a session, a mode, or a new exercise with English
+instructions at A1.
+
 ### A1: explain in Portuguese first (Ana, 15 Dec 2026)
 
 At A1, English-only explanation is still too complicated — the

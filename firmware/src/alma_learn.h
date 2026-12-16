@@ -190,6 +190,7 @@ typedef struct {
     uint32_t ask_seq;       // +1 per accepted ask; 0 = none yet
     int answer;             // tapped index for ask_seq, -1 = none yet
     uint32_t answer_seq;    // the ask_seq that was answered, 0 = none
+    char say[ALMA_LEARN_SAY_MAX + 1];  // current on-screen lesson text
 } alma_learn_t;
 
 #define ALMA_LEARN_ACT_NONE       0u

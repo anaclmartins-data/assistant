@@ -187,13 +187,18 @@ alma_learn_actions_t alma_learn_step(alma_learn_t *s, alma_learn_event_t ev,
         // Only from the phrase panel, and only ever from a physical
         // tap on it (the console has no start line at all).
         if (s->state != ALMA_LEARN_SAY) return ALMA_LEARN_ACT_NONE;
-        s->state = ALMA_LEARN_CLOSED;
-        s->mode = -1;
-        return ALMA_LEARN_ACT_CLOSE | ALMA_LEARN_ACT_START_CALL;
+        // Stay in Learn English for the whole session (Ana, 16 Dec
+        // 2026): the full-screen conversation panel replaces the
+        // face + care row until the session is closed.
+        s->state = ALMA_LEARN_SESSION;
+        return ALMA_LEARN_ACT_SHOW_SESSION | ALMA_LEARN_ACT_START_CALL;
     case ALMA_LEARN_EV_CLOSE:
         if (s->state == ALMA_LEARN_CLOSED) return ALMA_LEARN_ACT_NONE;
+        bool was_session = s->state == ALMA_LEARN_SESSION
+            || s->state == ALMA_LEARN_ASK;
         s->state = ALMA_LEARN_CLOSED;
         s->mode = -1;
+        if (was_session) return ALMA_LEARN_ACT_CLOSE | ALMA_LEARN_ACT_END_CALL;
         // The ask/answer record is retained: the tutor may still be
         // polling for the outcome of the last question.
         return ALMA_LEARN_ACT_CLOSE;
@@ -232,6 +237,7 @@ const char *alma_learn_state_name(alma_learn_state_t s)
     case ALMA_LEARN_MODES: return "modes";
     case ALMA_LEARN_SAY: return "say";
     case ALMA_LEARN_ASK: return "ask";
+    case ALMA_LEARN_SESSION: return "session";
     default: return "closed";
     }
 }
@@ -258,12 +264,12 @@ const char *alma_learn_state_name(alma_learn_state_t s)
 
 static const char *TAG = "alma.learn";
 
-// Panel geometry, as the Pomodoro's: a centred card that leaves the
-// top strip (status/mic) and the bottom care row (Feed / need bars /
-// Sleep) uncovered. Unlike the timer it is opaque enough to read:
-// mode buttons need a background to tap against.
-#define PANEL_W 320
-#define PANEL_H 340
+// Panel geometry (Ana, 16 Dec 2026): Learn English owns the whole
+// screen. The panel is full-size and fully opaque, covering Alma's
+// face and the Feed / need bars / Sleep row, with large type
+// throughout — the conversation is the only thing on screen.
+#define PANEL_W 368
+#define PANEL_H 448
 
 static alma_learn_t s_learn;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -295,10 +301,16 @@ static void start_call(void)
     if (!muse_call_active()) {
         muse_call_start_from("touch: Learn English");
     }
-    muse_ui_show_face();   // the calling screen / face shows the call
     ESP_LOGI(TAG, "live call started from the Learn English panel");
 #else
     ESP_LOGW(TAG, "live call not compiled in; phrase + push-to-talk only");
+#endif
+}
+
+static void end_call(void)
+{
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+    if (muse_call_active()) muse_call_end_from("touch: Learn English close");
 #endif
 }
 
@@ -404,14 +416,14 @@ static lv_obj_t *panel_button(lv_obj_t *parent, const char *text, int y, int h,
                               lv_event_cb_t cb, void *user_data)
 {
     lv_obj_t *b = lv_button_create(parent);
-    lv_obj_set_size(b, 280, h);
+    lv_obj_set_size(b, 320, h);
     lv_obj_align(b, LV_ALIGN_TOP_MID, 0, y);
     lv_obj_set_style_bg_color(b, lv_color_hex(0x2A3550), 0);
     lv_obj_set_style_radius(b, 12, 0);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user_data);
     lv_obj_t *l = lv_label_create(b);
     lv_label_set_text(l, text);
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(l);
     return b;
@@ -435,10 +447,11 @@ static void build_async_cb(void *arg)
     s_panel = lv_obj_create(s_face);
     lv_obj_remove_style_all(s_panel);
     lv_obj_set_size(s_panel, PANEL_W, PANEL_H);
-    lv_obj_align(s_panel, LV_ALIGN_CENTER, 0, -10);
+    lv_obj_align(s_panel, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_move_foreground(s_panel);   /* cover face + care row */
     lv_obj_set_style_bg_color(s_panel, lv_color_hex(0x10182A), 0);
-    lv_obj_set_style_bg_opa(s_panel, LV_OPA_90, 0);
-    lv_obj_set_style_radius(s_panel, 16, 0);
+    lv_obj_set_style_bg_opa(s_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_panel, 0, 0);
     // X to close, top-right of the panel (as the spinner's X).
     lv_obj_t *x = lv_button_create(s_panel);
     lv_obj_set_size(x, 44, 44);
@@ -452,45 +465,58 @@ static void build_async_cb(void *arg)
     lv_obj_add_event_cb(x, on_close, LV_EVENT_CLICKED, NULL);
 
     if (state == ALMA_LEARN_MODES) {
-        panel_label(s_panel, "Learn English", &lv_font_montserrat_20, 0xD8E4FF, 10);
+        panel_label(s_panel, "Learn English", &lv_font_montserrat_28, 0xD8E4FF, 18);
         for (int i = 0; i < ALMA_LEARN_MODE_COUNT; i++) {
             char text[64];
             snprintf(text, sizeof(text), "%s\n%s", alma_learn_mode_name(i),
                      alma_learn_mode_hint(i));
-            panel_button(s_panel, text, 46 + i * 52, 46, on_pick,
+            panel_button(s_panel, text, 72 + i * 72, 64, on_pick,
                          (void *)(intptr_t)i);
         }
         alma_settings_t s = alma_settings_get();
         char level_text[48];
         snprintf(level_text, sizeof(level_text), "Level: %s (tap to change)",
                  alma_learn_level_name(s.learn_level));
-        panel_button(s_panel, level_text, 46 + ALMA_LEARN_MODE_COUNT * 52, 40,
+        panel_button(s_panel, level_text, 72 + ALMA_LEARN_MODE_COUNT * 72, 56,
                      on_level, NULL);
     } else if (state == ALMA_LEARN_SAY) {
         panel_label(s_panel, alma_learn_mode_name(mode),
-                    &lv_font_montserrat_20, 0xD8E4FF, 10);
+                    &lv_font_montserrat_28, 0xD8E4FF, 24);
         panel_label(s_panel, call_supported() ? "Say this first when she answers:"
                                               : "Hold the talk button and say:",
-                    &lv_font_montserrat_14, 0xA8B4D0, 52);
+                    &lv_font_montserrat_20, 0xA8B4D0, 84);
         lv_obj_t *phrase = panel_label(s_panel, alma_learn_mode_phrase(mode),
-                                       &lv_font_montserrat_20, 0xFFFFFF, 92);
-        lv_obj_set_width(phrase, 280);
+                                       &lv_font_montserrat_28, 0xFFFFFF, 140);
+        lv_obj_set_width(phrase, 320);
         lv_label_set_long_mode(phrase, LV_LABEL_LONG_WRAP);
-        panel_label(s_panel, "then just talk - Alma leads, 5-10 minutes",
-                    &lv_font_montserrat_14, 0xA8B4D0, 196);
+        panel_label(s_panel, "then just talk - Alma leads",
+                    &lv_font_montserrat_20, 0xA8B4D0, 272);
         panel_button(s_panel, call_supported() ? "Start call" : "Got it",
-                     232, 48, on_start, NULL);
-        panel_button(s_panel, "Back", 288, 40, on_back, NULL);
+                     316, 64, on_start, NULL);
+        panel_button(s_panel, "Back", 392, 48, on_back, NULL);
+    } else if (state == ALMA_LEARN_SESSION) {
+        // The conversation itself: mode and phrase in large type,
+        // nothing else. Alma's face and the care row stay covered
+        // until X ends the session (and the call).
+        panel_label(s_panel, alma_learn_mode_name(mode),
+                    &lv_font_montserrat_28, 0xD8E4FF, 48);
+        lv_obj_t *phrase = panel_label(s_panel, alma_learn_mode_phrase(mode),
+                                       &lv_font_montserrat_28, 0xFFFFFF, 130);
+        lv_obj_set_width(phrase, 320);
+        lv_label_set_long_mode(phrase, LV_LABEL_LONG_WRAP);
+        panel_label(s_panel, "Say this first, then just talk",
+                    &lv_font_montserrat_20, 0xA8B4D0, 280);
+        panel_button(s_panel, "End session", 348, 64, on_close, NULL);
     } else if (state == ALMA_LEARN_ASK) {
         // Tap-the-answer: the tutor's options as big buttons. After
         // a tap the picked button is highlighted, the rest dimmed,
         // and all of them lock (the state machine ignores further
         // taps; removing CLICKABLE makes the lock visible too).
         panel_label(s_panel, answer >= 0 ? "Got it" : "Tap your answer",
-                    &lv_font_montserrat_20, 0xD8E4FF, 10);
+                    &lv_font_montserrat_28, 0xD8E4FF, 20);
         for (int i = 0; i < ask.count; i++) {
             lv_obj_t *b = panel_button(s_panel, ask.label[i],
-                                       52 + i * 64, 56, on_answer,
+                                       84 + i * 88, 80, on_answer,
                                        (void *)(intptr_t)i);
             if (answer >= 0) {
                 lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
@@ -512,11 +538,15 @@ static void build_async_cb(void *arg)
 static void apply_actions(alma_learn_actions_t act)
 {
     if (act & (ALMA_LEARN_ACT_SHOW_MODES | ALMA_LEARN_ACT_SHOW_SAY
-               | ALMA_LEARN_ACT_SHOW_ASK | ALMA_LEARN_ACT_CLOSE)) {
+               | ALMA_LEARN_ACT_SHOW_ASK | ALMA_LEARN_ACT_SHOW_SESSION
+               | ALMA_LEARN_ACT_CLOSE)) {
         lv_async_call(build_async_cb, NULL);   // panel work on the LVGL task
     }
     if (act & ALMA_LEARN_ACT_START_CALL) {
         start_call();
+    }
+    if (act & ALMA_LEARN_ACT_END_CALL) {
+        end_call();
     }
 }
 

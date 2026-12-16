@@ -124,8 +124,11 @@ int main(void)
     alma_learn_ctx_t pick2 = { .sleeping = false, .mode = ALMA_LEARN_LISTENING };
     alma_learn_step(&s, ALMA_LEARN_EV_PICK, &pick2);
     alma_learn_actions_t act = alma_learn_step(&s, ALMA_LEARN_EV_START, &awake);
-    CHECK(act == (ALMA_LEARN_ACT_CLOSE | ALMA_LEARN_ACT_START_CALL)
-          && s.state == ALMA_LEARN_CLOSED, "start closes the panel and starts the call");
+    CHECK(act == (ALMA_LEARN_ACT_SHOW_SESSION | ALMA_LEARN_ACT_START_CALL)
+          && s.state == ALMA_LEARN_SESSION, "start opens the session panel and starts the call");
+    CHECK(alma_learn_step(&s, ALMA_LEARN_EV_CLOSE, &awake)
+              == (ALMA_LEARN_ACT_CLOSE | ALMA_LEARN_ACT_END_CALL)
+          && s.state == ALMA_LEARN_CLOSED, "closing a session ends the call");
     CHECK(alma_learn_step(&s, ALMA_LEARN_EV_CLOSE, &awake) == ALMA_LEARN_ACT_NONE,
           "close while closed does nothing");
     alma_learn_step(&s, ALMA_LEARN_EV_OPEN, &awake);
@@ -250,7 +253,8 @@ int main(void)
           && q.ask.count == 3,
           "new ask clears the old answer, sequence advances");
     /* X closes; the outcome record is retained for status polling. */
-    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_CLOSE, &awake) == ALMA_LEARN_ACT_CLOSE
+    CHECK(alma_learn_step(&q, ALMA_LEARN_EV_CLOSE, &awake)
+              == (ALMA_LEARN_ACT_CLOSE | ALMA_LEARN_ACT_END_CALL)
           && q.state == ALMA_LEARN_CLOSED && q.ask_seq == 2 && q.ask.count == 3,
           "X closes ask panel, record retained");
     CHECK(alma_learn_step(&q, ALMA_LEARN_EV_ANSWER, &ans0) == ALMA_LEARN_ACT_NONE,

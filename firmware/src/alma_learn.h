@@ -148,6 +148,7 @@ typedef enum {
     ALMA_LEARN_MODES,   // the four modes + level button
     ALMA_LEARN_SAY,     // the phrase to say + Start call / Back
     ALMA_LEARN_ASK,     // tap-the-answer buttons from the cloud tutor
+    ALMA_LEARN_SESSION, // in a session: full-screen conversation panel
 } alma_learn_state_t;
 
 typedef enum {
@@ -185,6 +186,8 @@ typedef struct {
 #define ALMA_LEARN_ACT_CLOSE      (1u << 2)  // tear the panel down
 #define ALMA_LEARN_ACT_START_CALL (1u << 3)  // start the live call (tap only)
 #define ALMA_LEARN_ACT_SHOW_ASK   (1u << 4)  // build/refresh the answer panel
+#define ALMA_LEARN_ACT_SHOW_SESSION (1u << 5) // build/refresh the session panel
+#define ALMA_LEARN_ACT_END_CALL   (1u << 6)  // end the live call (session X)
 
 typedef uint32_t alma_learn_actions_t;
 

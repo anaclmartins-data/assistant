@@ -77,36 +77,80 @@ index 4fe79ec..65612d7 100644
      /* What "charged" is for Display > Sleep when charged
       * (muse_charged.h): MUSE_CHARGED_DONE where read_power fills charge_done
 diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
-index b5a9d44..d92a2b6 100644
+index b5a9d44..0f1ed07 100644
 --- a/esp32/components/muse/muse_settings_ui.c
 +++ b/esp32/components/muse/muse_settings_ui.c
-@@ -244,6 +244,7 @@ static lv_obj_t *s_weather, *s_weatherxm;
- static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *s_avatar_refresh;
- #endif
- static lv_obj_t *s_talk, *s_aboutp, *s_dev, *s_tests, *s_vib;
-+static lv_obj_t *s_outfitp;   /* Alma: outfit picker page (built below) */
- static lv_obj_t *s_passp, *s_pass_lockp;                   /* Passcode and its Lock */
- static lv_obj_t *s_facep;                                   /* Watch face */
- static lv_obj_t *s_about_reset;
-@@ -944,7 +945,7 @@ static void drop(lv_obj_t *p)
-     forget_controls(p);   /* the bench's named controls never point into a freed page */
-     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
-                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
--                                 &s_facep, &s_proxy,
-+                                 &s_facep, &s_proxy, &s_outfitp,   /* Alma: outfit picker */
- #if CONFIG_MUSE_UI_THEME
-                                  &s_appearance,
- #endif
-@@ -971,7 +972,7 @@ static void drop_all_but(lv_obj_t *keep)
+@@ -185,6 +185,18 @@ static void scale_geometry(void)
+             s_menu_factor = f;
+         }
+     }
++    /* Alma (Ana, 16 Dec 2026): the menu is for a 70-year-old — much
++     * bigger boxes and letters than the scaled defaults (row 46 px,
++     * label ~20 px on this 368 px panel). Rows 76 px, gap 14, icons
++     * 34; fonts overridden below. The list scrolls, so taller rows
++     * only mean fewer visible at once. */
++    s_row_h = 76;
++    s_gap = 14;
++    s_pad = 18;
++    s_icon_px = 34;
++    s_icon_gap = 14;
++    s_value_w = 110;
++    s_radius = 20;
+     int m = pr(14 * k) > 6 ? pr(14 * k) : 6;
+     double a = muse_home_safe_half(s_list_top, m), b = muse_home_safe_half(s_list_top + s_row_h, m);
+     int chord = (int)(2 * (a < b ? a : b));
+@@ -202,6 +214,11 @@ static void scale_geometry(void)
+     s_font_title = &title_fb;
+     s_font_label = &label_fb;
+     s_font_value = &value_fb;
++    /* Alma: large type throughout the menu (see geometry above).
++     * Montserrat carries the symbols too, so no fallback needed. */
++    s_font_title = &lv_font_montserrat_28;
++    s_font_label = &lv_font_montserrat_28;
++    s_font_value = &lv_font_montserrat_20;
+     /* A grown list's Bluetooth row says On / Off
+      * where its longest state, "Not connected", can't sit whole beside the
+      * label (Status keeps the full words). */
+@@ -443,7 +460,7 @@ static void set_text(lv_obj_t *l, const char *text)
+ 
+ static lv_obj_t *note(lv_obj_t *list, const char *text)
  {
-     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
-                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
--                                 &s_facep, &s_proxy,
-+                                 &s_facep, &s_proxy, &s_outfitp,   /* Alma: outfit picker */
- #if CONFIG_MUSE_UI_THEME
-                                  &s_appearance,
- #endif
-@@ -2414,6 +2415,97 @@ static void build_pass_lock_page(lv_obj_t *tile)
+-    lv_obj_t *l = label(list, &lv_font_montserrat_16, COLOR_DIM, text);
++    lv_obj_t *l = label(list, &lv_font_montserrat_20, COLOR_DIM, text); /* Alma: readable notes */
+     lv_obj_set_width(l, lv_pct(100));
+     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+@@ -783,10 +800,7 @@ static lv_obj_t *button(lv_obj_t *list, const char *text, uint32_t color, lv_eve
+     lv_obj_t *b = card(list, true);
+     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+     /* A grown list (the millimeter minimums) sets its buttons at the label size. */
+-    lv_obj_t *l = label(b, stacked_rows()      ? &lv_font_montserrat_16
+-                           : s_menu_factor > 1.0 ? s_font_label
+-                                                 : &lv_font_montserrat_20,
+-                        color, text);
++    lv_obj_t *l = label(b, s_font_label, color, text);   /* Alma: big button text */
+     if (stacked_rows()) {
+         card_grows(b, 48);
+         wraps(l, lv_pct(100));
+@@ -870,14 +884,14 @@ static lv_obj_t *info_row(lv_obj_t *list, const char *text)
+         lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_WRAP);
+         return v;
+     }
+-    lv_obj_set_height(c, 44);
++    lv_obj_set_height(c, s_row_h);   /* Alma: same big box as menu rows */
+     /* One line each (DOTS wraps an auto-height label): the name at most 60 % of the card, ending in dots past it. */
+-    lv_obj_t *t = label(c, &lv_font_montserrat_16, COLOR_TEXT, text);
++    lv_obj_t *t = label(c, s_font_label, COLOR_TEXT, text);
+     lv_obj_set_style_max_width(t, lv_pct(60), 0);
+     lv_obj_set_height(t, lv_font_get_line_height(lv_obj_get_style_text_font(t, 0)));
+     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+     /* The value takes what's left, right-aligned, and ends in dots when long. */
+-    lv_obj_t *v = label(c, &lv_font_montserrat_16, COLOR_ACCENT, "");
++    lv_obj_t *v = label(c, s_font_value, COLOR_ACCENT, "");
+     lv_obj_set_flex_grow(v, 1);
+     lv_obj_set_height(v, lv_font_get_line_height(lv_obj_get_style_text_font(v, 0)));
+     lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+@@ -2414,6 +2428,71 @@ static void build_pass_lock_page(lv_obj_t *tile)
  /* ---------- About ---------- */
  
  static lv_obj_t *s_about_fw, *s_about_id, *s_about_model, *s_about_note;
@@ -125,69 +169,6 @@ index b5a9d44..d92a2b6 100644
 +        alma_update_check();
 +    }
 +}
-+/* Alma: Pomodoro timer (main/alma_pomodoro.c). The home-menu row opens
-+ * the timer panel on the face (starting a focus session when idle);
-+ * the row's value shows the countdown while a session runs. */
-+extern bool alma_pomodoro_open_ui(void);
-+extern void alma_pomodoro_menu_value(char *buf, size_t cap);
-+static lv_obj_t *s_home_pomodoro;
-+static void on_pomodoro(lv_event_t *e)
-+{
-+    (void)e;
-+    alma_pomodoro_open_ui();
-+    muse_ui_show_face();
-+}
-+/* Alma: fidget spinner game (main/alma_spinner.c). The home-menu row
-+ * opens the game on the face (the long-press entry still works too);
-+ * the row's value shows the best spin. Opening is a no-op while the
-+ * game is already open, while she sleeps, or over the Pomodoro
-+ * panel — alma_spinner_open_ui() guards all three. */
-+extern bool alma_spinner_open_ui(void);
-+extern uint32_t alma_spinner_best_rpm(void);
-+static lv_obj_t *s_home_spinner;
-+static void on_spinner(lv_event_t *e)
-+{
-+    (void)e;
-+    alma_spinner_open_ui();
-+    muse_ui_show_face();
-+}
-+/* Alma: outfit picker (main/alma_outfit.c). The home-menu row shows
-+ * the current choice and opens this list; tapping an entry applies
-+ * it at once and marks it. A manual pick sticks (persisted in
-+ * settings) until Auto hands her back to the weather. */
-+extern int alma_outfit_choice(void);
-+extern bool alma_outfit_choose(int choice);
-+extern const char *alma_outfit_choice_name(int choice);
-+extern void alma_outfit_menu_value(int choice, int current, char *buf, size_t cap);
-+extern int alma_outfit_current(void);
-+static lv_obj_t *s_home_outfit;
-+static lv_obj_t *s_outfit_vals[8];   /* Auto, then outfits 0..6 */
-+static void tick_outfit(void)
-+{
-+    int choice = alma_outfit_choice();
-+    for (int i = 0; i < 8; i++) {
-+        if (s_outfit_vals[i]) {
-+            set_text(s_outfit_vals[i], i - 1 == choice ? LV_SYMBOL_OK : "");
-+        }
-+    }
-+}
-+static void on_outfit_pick(lv_event_t *e)
-+{
-+    alma_outfit_choose((int)(intptr_t)lv_event_get_user_data(e));
-+    tick_outfit();   /* move the tick now, not at the next tick */
-+}
-+static void build_outfit_page(lv_obj_t *tile)
-+{
-+    lv_obj_t *list;
-+    s_outfitp = page(tile, "Outfit", true, &list);
-+    for (int i = 0; i < 8; i++) {
-+        int choice = i - 1;   /* -1 Auto, then outfits 0..6 */
-+        row(list, NULL, alma_outfit_choice_name(choice), &s_outfit_vals[i],
-+            on_outfit_pick, (void *)(intptr_t)choice);
-+    }
-+    note(list, "Auto follows the weather. A picked outfit stays until you choose Auto again.");
-+    tick_outfit();
-+}
 +/* Alma: Learn English (main/alma_learn.c). The home-menu row opens
 + * the mode panel on the face (Conversation / Pronunciation / Word
 + * traps / Listening, level selector, phrase to say, Start call);
@@ -201,10 +182,47 @@ index b5a9d44..d92a2b6 100644
 +    alma_learn_open_ui();
 +    muse_ui_show_face();
 +}
++/* Alma: Outfit (main/alma_outfit.c). The row opens a picker list
++ * (Auto, None, Rain, Sun, Cold, Snow, Wind, Night); a tap applies
++ * and persists at once, tick on the current choice. Auto hands her
++ * back to the weather. */
++extern int alma_outfit_choice(void);
++extern int alma_outfit_current(void);
++extern bool alma_outfit_choose(int choice);
++extern const char *alma_outfit_choice_name(int choice);
++extern void alma_outfit_menu_value(int choice, int current, char *buf, size_t cap);
++static lv_obj_t *s_outfitp, *s_home_outfit;
++static lv_obj_t *s_outfit_checks[8];
++static void tick_outfit(void)
++{
++    int choice = alma_outfit_choice();
++    for (int i = 0; i < 8; i++) {
++        if (s_outfit_checks[i]) {
++            set_text(s_outfit_checks[i], (i - 1) == choice ? LV_SYMBOL_OK : "");
++        }
++    }
++}
++static void on_outfit_choice(lv_event_t *e)
++{
++    alma_outfit_choose((int)(intptr_t)lv_event_get_user_data(e) - 1);
++    tick_outfit();
++}
++static void build_outfit_page(lv_obj_t *tile)
++{
++    lv_obj_t *list;
++    s_outfitp = page(tile, "Outfit", true, &list);
++    for (int i = 0; i < 8; i++) {
++        s_outfit_checks[i] = NULL;
++        row(list, NULL, alma_outfit_choice_name(i - 1), &s_outfit_checks[i],
++            on_outfit_choice, (void *)(intptr_t)i);
++        muse_theme_set_style_text_color(s_outfit_checks[i], lv_color_hex(COLOR_ACCENT), 0);
++    }
++    tick_outfit();
++}
  static const char *about_hint(void)
  {
      return muse_settings_developer() ? "Muse Gadgets. Developer mode is on." : "Muse Gadgets. Tap FW five times for developer mode.";
-@@ -2431,6 +2523,8 @@ static void build_about_page(lv_obj_t *tile)
+@@ -2431,6 +2510,8 @@ static void build_about_page(lv_obj_t *tile)
      lv_obj_add_event_cb(lv_obj_get_parent(s_about_fw), on_about_fw, LV_EVENT_CLICKED, NULL);
      s_about_id = info_row(list, "ID");
      s_about_reset = info_row(list, "Last reset");
@@ -213,7 +231,7 @@ index b5a9d44..d92a2b6 100644
      s_about_note = note(list, about_hint());
      s_fw_taps = 0;
  }
-@@ -2443,6 +2537,11 @@ static void tick_about(void)
+@@ -2443,6 +2524,11 @@ static void tick_about(void)
      muse_ble_status(&b);
      set_text(s_about_id, b.name);
      set_text(s_about_reset, muse_settings_ui_last_reset());
@@ -225,7 +243,7 @@ index b5a9d44..d92a2b6 100644
      /* The tap counter goes back to the hint once the taps stop. */
      if (s_fw_taps && esp_timer_get_time() - s_fw_tap_us >= 3000000) {
          s_fw_taps = 0;
-@@ -3459,6 +3558,7 @@ static const page_t FACE = { &s_facep, build_face_page, NULL };
+@@ -3459,6 +3545,7 @@ static const page_t FACE = { &s_facep, build_face_page, NULL };
  static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
  static const page_t TALK = { &s_talk, build_talk_page, NULL };
  static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
@@ -233,79 +251,53 @@ index b5a9d44..d92a2b6 100644
  #if CONFIG_MUSE_BOARD_WXM_WG1200
  static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
  static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
-@@ -3502,8 +3602,10 @@ static void on_apps_sw(lv_event_t *e)
+@@ -3502,8 +3589,10 @@ static void on_apps_sw(lv_event_t *e)
  #endif
  
  /* The rows in this order, each left out when the board lacks it:
 - * Live call, Sound, Display, Talk, Battery, Bluetooth, Wi-Fi, Muse, About,
 - * Power off, Developer. Sound is left out with no speaker and no mic
-+ * Live call, Pomodoro / Spinner / Outfit / Learn English (Alma),
++ * Live call, Learn English, Outfit (Alma),
 + * Sound, Display, Talk,
 + * Battery, Bluetooth, Wi-Fi, Muse, About, Power off, Developer. Sound
 + * is left out with no speaker and no mic
   * (screen_only(): the brightness is on Display); with CONFIG_MUSE_APP_VIEW,
   * Run apps and Apps follow Muse. */
  static void build_home(lv_obj_t *tile)
-@@ -3519,6 +3621,13 @@ static void build_home(lv_obj_t *tile)
+@@ -3519,6 +3608,11 @@ static void build_home(lv_obj_t *tile)
          icon_row(list, MUSE_ICON_CALL, "Live call", &s_home_call, on_call, NULL);
      }
  #endif
-+    /* Alma: her own rows together, near the top — features, not
-+     * settings. Pomodoro, Spinner and Learn English open on the
-+     * face; Outfit opens its picker list. */
-+    row(list, LV_SYMBOL_REFRESH, "Pomodoro", &s_home_pomodoro, on_pomodoro, NULL);
-+    row(list, LV_SYMBOL_LOOP, "Spinner", &s_home_spinner, on_spinner, NULL);
-+    row(list, LV_SYMBOL_IMAGE, "Outfit", &s_home_outfit, on_nav, (void *)&OUTFIT);
++    /* Alma: her own rows together, near the top — a feature, not
++     * settings. Learn English opens on the
++     * face. */
 +    row(list, LV_SYMBOL_EDIT, "Learn English", &s_home_learn, on_learn, NULL);
++    row(list, LV_SYMBOL_IMAGE, "Outfit", &s_home_outfit, on_nav, (void *)&OUTFIT);
      s_home_sound = NULL;
      if (!screen_only()) {
          icon_row(list, MUSE_ICON_VOLUME_UP, "Sound", &s_home_sound, on_nav, (void *)&SOUND);
-@@ -3683,7 +3792,35 @@ static void tick_home(void)
+@@ -3683,7 +3777,20 @@ static void tick_home(void)
          }
      }
  #endif
 -    set_text(s_home_about, esp_app_get_description()->version);
 +    /* Alma: a newer release is on offer (background check, alma_update.c). */
 +    set_text(s_home_about, alma_update_state(NULL, 0) == ALMA_UPD_AVAILABLE ? "Update" : esp_app_get_description()->version);
-+    /* Alma: the Pomodoro countdown on its menu row (alma_pomodoro.c). */
-+    if (s_home_pomodoro) {
-+        char pbuf[24];
-+        alma_pomodoro_menu_value(pbuf, sizeof(pbuf));
-+        set_text(s_home_pomodoro, pbuf);
-+    }
-+    /* Alma: best spin on the Spinner row, current choice on Outfit. */
-+    if (s_home_spinner) {
-+        char sbuf[24] = "";
-+        uint32_t best = alma_spinner_best_rpm();
-+        if (best) {
-+            snprintf(sbuf, sizeof(sbuf), "best %u RPM", (unsigned)best);
-+        }
-+        set_text(s_home_spinner, sbuf);
-+    }
-+    if (s_home_outfit) {
-+        char obuf[24];
-+        alma_outfit_menu_value(alma_outfit_choice(), alma_outfit_current(),
-+                               obuf, sizeof(obuf));
-+        set_text(s_home_outfit, obuf);
-+    }
 +    /* Alma: level + finished sessions on the Learn English row. */
 +    if (s_home_learn) {
 +        char lbuf[32];
 +        alma_learn_menu_value_now(lbuf, sizeof(lbuf));
 +        set_text(s_home_learn, lbuf);
 +    }
++    /* Alma: current outfit choice on the Outfit row. */
++    if (s_home_outfit) {
++        char obuf[32];
++        alma_outfit_menu_value(alma_outfit_choice(), alma_outfit_current(), obuf, sizeof(obuf));
++        set_text(s_home_outfit, obuf);
++    }
      if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
          set_text(s_about, w.ip);
      } else {
-@@ -3820,6 +3957,8 @@ void muse_settings_ui_tick(bool visible)
-         tick_battery();
-     } else if (s_current == s_talk) {
-         tick_talk();
-+    } else if (s_current == s_outfitp) {
-+        tick_outfit();   /* Alma: keep the tick on the current choice */
-     } else if (s_current == s_aboutp) {
-         tick_about();
-     } else if (s_current == s_dev) {
 diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
 index d3050f3..ec98c49 100644
 --- a/esp32/components/muse/muse_ui.c

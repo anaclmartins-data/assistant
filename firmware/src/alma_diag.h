@@ -143,3 +143,7 @@ typedef struct {
 // Format the status as compact human-readable text, one fact per line.
 // Always NUL-terminates; truncates rather than overflows.
 void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s);
+
+// Copy a location status string dropping any token containing a digit
+// (coordinates, ages), keeping town/country words only.
+void alma_diag_redact_location(const char *in, char *out, size_t cap);

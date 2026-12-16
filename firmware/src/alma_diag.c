@@ -221,3 +221,23 @@ void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s)
              s->update_state,
              (s->update_msg && s->update_msg[0]) ? s->update_msg : "");
 }
+
+void alma_diag_redact_location(const char *in, char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!in) return;
+    size_t n = 0;
+    const char *p = in;
+    while (*p) {
+        while (*p == ' ') p++;
+        const char *tok = p;
+        bool digit = false;
+        while (*p && *p != ' ') { if (*p >= '0' && *p <= '9') digit = true; p++; }
+        if (tok == p) break;
+        if (digit) continue;
+        if (n && n + 1 < cap) out[n++] = ' ';
+        for (const char *q = tok; q < p && n + 1 < cap; q++) out[n++] = *q;
+    }
+    out[n] = '\0';
+}

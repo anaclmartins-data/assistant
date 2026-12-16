@@ -52,33 +52,11 @@ alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool i
 {
     if (is_snow_code(code)) return ALMA_OUTFIT_SNOW;
     if (is_rain_code(code)) return ALMA_OUTFIT_RAIN;
-    if (temp_c < 15.0f) return ALMA_OUTFIT_COLD;
+    if (temp_c <= 10.0f) return ALMA_OUTFIT_COLD;
     if (temp_c >= 25.0f && (code == 0 || code == 1)) return ALMA_OUTFIT_SUN;
-    (void)wind_kmh;   /* wind is an overlay now (alma_weather_windy), never an outfit by itself */
+    if (wind_kmh >= 30.0f) return ALMA_OUTFIT_WIND;
     if (is_night) return ALMA_OUTFIT_NIGHT;
     return ALMA_OUTFIT_NONE;
-}
-
-/* Sunglasses go on over whatever she wears whenever the sky is clear in the
- * daytime, cold or not (a sunny 12 C day in winter: beanie, scarf AND shades). */
-bool alma_weather_shades(int code, bool is_night)
-{
-    return !is_night && (code == 0 || code == 1);
-}
-
-/* Wind overlay: gusts, lean and a streaming bow ribbon over whatever she wears
- * (cold + windy = the cold outfit blown about). 20 km/h is a moderate breeze. */
-bool alma_weather_windy(float wind_kmh)
-{
-    return wind_kmh >= 20.0f;
-}
-
-/* Background clouds: 0 none, 1 partly cloudy (code 2), 2 overcast or fog (3, 45, 48). */
-int alma_weather_clouds(int code)
-{
-    if (code == 2) return 1;
-    if (code == 3 || code == 45 || code == 48) return 2;
-    return 0;
 }
 
 /* Find "key":<number> between [begin, end) and read the number, tolerating
@@ -222,8 +200,6 @@ static void fetch_task(void *arg)
         snprintf(s_last, sizeof(s_last), "parse failed");
         goto out;
     }
-    alma_pet_set_clouds(alma_weather_clouds(code));
-    alma_pet_set_wind(alma_weather_windy(wind));   /* sky is real weather: shown whatever outfit she wears */
     alma_pet_view_t v;
     alma_pet_get(&v);
     if (v.sleeping) {
@@ -235,19 +211,14 @@ static void fetch_task(void *arg)
         /* A manual outfit pick (menu, portal or console) sticks: the
          * weather never stomps it. See alma_outfit.h. */
         snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f (outfit forced %d)", temp, code, wind, st.outfit_override);
-        alma_pet_set_shades(false);
         goto out;
     }
-    bool night = alma_pet_quiet_hours();
-    alma_outfit_t outfit = alma_weather_outfit(temp, code, wind, night);
-    bool shades = alma_weather_shades(code, night);
-    snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f -> outfit %d%s%s", temp, code, wind, (int)outfit, shades ? " + shades" : "", alma_weather_clouds(code) ? " + clouds" : "");
-    if (alma_weather_windy(wind)) strncat(s_last, " + wind", sizeof(s_last) - strlen(s_last) - 1);
+    alma_outfit_t outfit = alma_weather_outfit(temp, code, wind, alma_pet_quiet_hours());
+    snprintf(s_last, sizeof(s_last), "%.1fC code %d wind %.0f -> outfit %d", temp, code, wind, (int)outfit);
     if (outfit != v.outfit) {
         ESP_LOGI(TAG, "%s", s_last);
-        alma_pet_set_outfit(outfit);   /* only on a real change (this clears the shades) */
+        alma_pet_set_outfit(outfit);   /* only on a real change */
     }
-    alma_pet_set_shades(shades);
 out:
     s_last_us = esp_timer_get_time();   // every attempt counts, success or failure
     free(b);
@@ -258,7 +229,7 @@ out:
 bool alma_weather_refresh(void)
 {
     if (s_running) return false;
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 20 * 1024) {
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 7 * 1024) {
         // Used to fail silently: the timer kept firing, nothing ever fetched,
         // and the only trace was on the USB console. Record it like any other
         // fetch failure so remote diagnostics can see it.

@@ -11,3 +11,9 @@ CONFIG_MUSE_REALTIME_VOICE=y
 # v0.2.7, 2026-12-12). A PSRAM stack is not an option: the OTA task writes flash,
 # which disables the cache PSRAM sits behind.
 CONFIG_HOMEHUB_OTA_BOOT=y
+# Weather/location HTTPS fetches: put mbedTLS buffers in PSRAM.
+# Internal RAM is fragmented in normal running (largest free block
+# ~9 KB on v0.2.10, 2026-12-16), so TLS handshakes allocated there
+# fail and the fetch guards skipped every attempt ("fetch skipped:
+# low heap") — outfits never changed. PSRAM has megabytes free.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

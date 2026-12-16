@@ -142,6 +142,18 @@ typedef struct {
 // every rule above holds; on false *out is left untouched.
 bool alma_learn_parse_ask(const char *args, alma_learn_ask_t *out);
 
+// On-screen lesson text (Ana, 16 Dec 2026): the tutor sends
+// alma_learn=say:<text> and Alma shows it in large type on the
+// full-screen session panel, so the learner can READ the English
+// being practised, not only hear it. Same character whitelist as
+// ask labels (the panel font has no Latin-1 letters, so the tutor
+// sends the English exercise, unaccented), up to
+// ALMA_LEARN_SAY_MAX characters. A say line also opens the session
+// panel when a lesson was started by voice, so the face and care
+// row are covered either way.
+#define ALMA_LEARN_SAY_MAX 96
+bool alma_learn_parse_say(const char *args, char *out, size_t cap);
+
 // The panel state machine (pure, host-tested).
 typedef enum {
     ALMA_LEARN_CLOSED,  // no panel

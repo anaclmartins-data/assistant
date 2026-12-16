@@ -79,6 +79,7 @@ typedef enum {
     ALMA_DIAG_LEARN_DONE,      // "alma_learn=done" (a session finished)
     ALMA_DIAG_LEARN_LEVEL,     // "alma_learn=level:N" (N 0..6), in *outfit
     ALMA_DIAG_LEARN_ASK,       // "alma_learn=ask:a|b[|c[|d]]" (labels validated)
+    ALMA_DIAG_LEARN_SAY,       // "alma_learn=say:<text>" (text validated)
 } alma_diag_action_t;
 
 // The spinner's fastest fling: 180 rad/s, about 1719 RPM. Remote
@@ -142,6 +143,3 @@ typedef struct {
 // Format the status as compact human-readable text, one fact per line.
 // Always NUL-terminates; truncates rather than overflows.
 void alma_diag_format_status(char *buf, size_t cap, const alma_diag_status_t *s);
-// Remove a numeric "lat,lon" pair from a location string (the remote status names the
-// town, never the coordinates). NULL/empty input gives "unknown".
-void alma_diag_redact_location(const char *in, char *out, size_t cap);

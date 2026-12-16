@@ -151,6 +151,13 @@ int main(void)
     /* Tap-the-answer label parser: the sanitisation rules. */
     alma_learn_ask_t ask;
     memset(&ask, 0, sizeof(ask));
+    { char say[ALMA_LEARN_SAY_MAX + 1];
+      CHECK(alma_learn_parse_say("Good morning! How are you?", say, sizeof(say))
+            && !strcmp(say, "Good morning! How are you?"), "say text accepted");
+      CHECK(!alma_learn_parse_say("", say, sizeof(say)), "empty say refused");
+      CHECK(!alma_learn_parse_say("ola\xc3\xa9", say, sizeof(say)), "accented say refused");
+      CHECK(!alma_learn_parse_say("a|b", say, sizeof(say)), "delimiter in say refused");
+      CHECK(!alma_learn_parse_say("trailing ", say, sizeof(say)), "trailing space refused"); }
     CHECK(alma_learn_parse_ask("ship|sheep", &ask) && ask.count == 2
           && !strcmp(ask.label[0], "ship") && !strcmp(ask.label[1], "sheep"),
           "ask parses two options");

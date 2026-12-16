@@ -148,6 +148,21 @@ bool alma_learn_parse_ask(const char *args, alma_learn_ask_t *out)
     return true;
 }
 
+bool alma_learn_parse_say(const char *args, char *out, size_t cap)
+{
+    if (!args || !out || cap == 0) return false;
+    size_t len = strlen(args);
+    if (len == 0 || len > ALMA_LEARN_SAY_MAX || len >= cap) return false;
+    if (!label_alnum(args[0])) return false;
+    for (size_t i = 0; i < len; i++) {
+        if (!label_char_ok(args[i])) return false;
+        if (args[i] == ' ' && args[i + 1] == ' ') return false;
+    }
+    if (args[len - 1] == ' ') return false;
+    memcpy(out, args, len + 1);
+    return true;
+}
+
 void alma_learn_init_state(alma_learn_t *s)
 {
     if (!s) return;
@@ -438,6 +453,8 @@ static void build_async_cb(void *arg)
     int mode = s_learn.mode;
     alma_learn_ask_t ask = s_learn.ask;
     int answer = s_learn.answer;
+    char say[ALMA_LEARN_SAY_MAX + 1];
+    memcpy(say, s_learn.say, sizeof(say));
     taskEXIT_CRITICAL(&s_lock);
     if (s_panel) {
         lv_obj_del(s_panel);
@@ -498,14 +515,20 @@ static void build_async_cb(void *arg)
         // The conversation itself: mode and phrase in large type,
         // nothing else. Alma's face and the care row stay covered
         // until X ends the session (and the call).
-        panel_label(s_panel, alma_learn_mode_name(mode),
-                    &lv_font_montserrat_28, 0xD8E4FF, 48);
-        lv_obj_t *phrase = panel_label(s_panel, alma_learn_mode_phrase(mode),
-                                       &lv_font_montserrat_28, 0xFFFFFF, 130);
+        panel_label(s_panel, mode >= 0 ? alma_learn_mode_name(mode)
+                                       : "Learn English",
+                    &lv_font_montserrat_28, 0xD8E4FF, 36);
+        // The lesson text itself, large: what the tutor last sent
+        // with alma_learn=say:, or the phrase to say first.
+        lv_obj_t *phrase = panel_label(s_panel,
+                                       say[0] ? say
+                                              : alma_learn_mode_phrase(mode),
+                                       &lv_font_montserrat_28, 0xFFFFFF, 110);
         lv_obj_set_width(phrase, 320);
         lv_label_set_long_mode(phrase, LV_LABEL_LONG_WRAP);
-        panel_label(s_panel, "Say this first, then just talk",
-                    &lv_font_montserrat_20, 0xA8B4D0, 280);
+        panel_label(s_panel, say[0] ? "Read it, then say it"
+                                    : "Say this first, then just talk",
+                    &lv_font_montserrat_20, 0xA8B4D0, 292);
         panel_button(s_panel, "End session", 348, 64, on_close, NULL);
     } else if (state == ALMA_LEARN_ASK) {
         // Tap-the-answer: the tutor's options as big buttons. After
@@ -729,6 +752,30 @@ bool alma_learn_console(const char *line)
             ESP_LOGW(TAG, "level not saved: %s", err);
         }
         if (alma_learn_is_open()) apply_actions(ALMA_LEARN_ACT_SHOW_MODES);
+    } else if (!strncmp(a, "=say:", 5)) {
+        // On-screen lesson text. Validated again here (USB console
+        // bypasses the remote allow-list). Opens the full-screen
+        // session panel if needed, so a voice-started lesson also
+        // covers the face and care row.
+        char text[ALMA_LEARN_SAY_MAX + 1];
+        if (!alma_learn_parse_say(a + 5, text, sizeof(text))) return false;
+        alma_pet_view_t v;
+        alma_pet_get(&v);
+        if (v.sleeping || !s_face || alma_pomodoro_is_open()
+            || alma_spinner_is_open() || alma_intentions_is_open()) {
+            printf("@alma_learn say refused\n");
+            fflush(stdout);
+            return false;
+        }
+        taskENTER_CRITICAL(&s_lock);
+        memcpy(s_learn.say, text, strlen(text) + 1);
+        if (s_learn.state == ALMA_LEARN_CLOSED
+            || s_learn.state == ALMA_LEARN_MODES
+            || s_learn.state == ALMA_LEARN_SAY) {
+            s_learn.state = ALMA_LEARN_SESSION;
+        }
+        taskEXIT_CRITICAL(&s_lock);
+        apply_actions(ALMA_LEARN_ACT_SHOW_SESSION);
     } else if (!strncmp(a, "=ask:", 5)) {
         // Tap-the-answer. The labels were already validated by the
         // remote allow-list (alma_diag_parse); validate again here

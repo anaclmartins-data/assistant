@@ -52,11 +52,28 @@ alma_outfit_t alma_weather_outfit(float temp_c, int code, float wind_kmh, bool i
 {
     if (is_snow_code(code)) return ALMA_OUTFIT_SNOW;
     if (is_rain_code(code)) return ALMA_OUTFIT_RAIN;
-    if (temp_c <= 10.0f) return ALMA_OUTFIT_COLD;
+    if (temp_c < 15.0f) return ALMA_OUTFIT_COLD;
     if (temp_c >= 25.0f && (code == 0 || code == 1)) return ALMA_OUTFIT_SUN;
-    if (wind_kmh >= 30.0f) return ALMA_OUTFIT_WIND;
+    (void)wind_kmh;   // wind is an overlay now, never an outfit by itself
     if (is_night) return ALMA_OUTFIT_NIGHT;
     return ALMA_OUTFIT_NONE;
+}
+
+bool alma_weather_shades(int code, bool is_night)
+{
+    return !is_night && (code == 0 || code == 1);
+}
+
+int alma_weather_clouds(int code)
+{
+    if (code == 2) return 1;
+    if (code == 3 || code == 45 || code == 48) return 2;
+    return 0;
+}
+
+bool alma_weather_windy(float wind_kmh)
+{
+    return wind_kmh >= 20.0f;
 }
 
 /* Find "key":<number> between [begin, end) and read the number, tolerating

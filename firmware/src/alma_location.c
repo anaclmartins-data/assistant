@@ -139,13 +139,14 @@ static bool find_string(const char *json, const char *key, char *out, size_t cap
                     append_utf8(out, cap, &n, (unsigned)v);
                     break;
                 }
-                default:   /* \" \\ \/ and anything else: the char itself */
-                    if (n + 1 < cap) out[n++] = *q;
+                default:   /* \\ \/ and anything else: the char itself;
+                            * \" decodes then drops (markup-safe) */
+                    if (!strchr("<>&\"\\", *q) && n + 1 < cap) out[n++] = *q;
                     q++;
                     break;
                 }
             } else {
-                if (n + 1 < cap) out[n++] = *q;
+                if (!strchr("<>&\"\\", *q) && n + 1 < cap) out[n++] = *q;
                 q++;
             }
         }

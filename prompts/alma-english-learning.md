@@ -72,8 +72,14 @@ A1, Portuguese carries the session and English is the material:
   offer the possible answers in English, accept one or two English
   words back. Never ask an A1 learner an open question in English
   and wait — she will not know what was asked.
-- Correct by modelling, not explaining rules: say the right
-  English slowly, have her repeat, confirm in Portuguese.
+- Correct directly and clearly (Ana, 16 Dec 2026): if she says
+  something wrong, say so plainly in Portuguese — "Isto não está
+  correcto. Repete: <the English, slowly>" — then let her repeat
+  it. Do not soften it into a vague recast she may not notice, and
+  do not explain grammar rules. When she gets it right, confirm
+  just as plainly: "Isso mesmo, está correcto." Only say it is
+  wrong when you are sure what she said; if hearing is unclear,
+  ask her to repeat rather than correcting a guess.
 - Keep every English sentence under about six words, high-frequency
   vocabulary only, lots of repetition. If she switches to
   Portuguese, that is information, not failure: answer in
